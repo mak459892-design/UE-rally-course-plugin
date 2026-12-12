@@ -1,0 +1,67 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "GameFramework/Actor.h"
+#include "Components/SplineComponent.h"
+#include "ProceduralMeshComponent.h"
+#include "RallyCourseData.h"
+#include "RallyCourseActor.generated.h"
+
+UCLASS(BlueprintType)
+class RALLYCOURSEEDITORRUNTIME_API ARallyCourseActor : public AActor
+{
+    GENERATED_BODY()
+
+public:
+    ARallyCourseActor();
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Course")
+    TObjectPtr<USceneComponent> Root;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Course")
+    TObjectPtr<USplineComponent> CenterlineSpline;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Course|Generated")
+    TObjectPtr<UProceduralMeshComponent> RoadMesh;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Course|Generated")
+    TObjectPtr<UProceduralMeshComponent> LaneMesh;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Course")
+    TObjectPtr<URallyCourseData> CourseData;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Course|Generation")
+    int32 SamplesPerSegment = 16;
+
+    UFUNCTION(CallInEditor, BlueprintCallable, Category="Course|Generation")
+    void RebuildCourse();
+
+    UFUNCTION(CallInEditor, BlueprintCallable, Category="Course|Generation")
+    void RebuildRoadOnly();
+
+    UFUNCTION(CallInEditor, BlueprintCallable, Category="Course|Generation")
+    void RebuildLanesOnly();
+
+    UFUNCTION(BlueprintCallable, Category="Course|Editing")
+    FGuid AddNode(const FVector& WorldLocation);
+
+    UFUNCTION(BlueprintCallable, Category="Course|Editing")
+    bool RemoveNode(const FGuid& NodeId);
+
+    UFUNCTION(BlueprintCallable, Category="Course|Editing")
+    FGuid AddPointToSegment(const FGuid& SegmentId, float Alpha);
+
+    UFUNCTION(BlueprintCallable, Category="Course|Editing")
+    bool MovePointOnSegment(const FGuid& PointId, float Alpha);
+
+#if WITH_EDITOR
+    virtual void PostEditChangeProperty(FPropertyChangedEvent& PropertyChangedEvent) override;
+#endif
+
+private:
+    void RebuildSplineFromNodes();
+    void BuildRoadMesh();
+    void BuildLaneMesh();
+    bool GetSegmentFrame(const FRallyCourseSegment& Segment, float Alpha, FVector& OutLocation, FVector& OutForward, FVector& OutRight) const;
+    FRallyRoadSettings EvaluateSettings(const FRallyCourseSegment& Segment, float Alpha) const;
+};

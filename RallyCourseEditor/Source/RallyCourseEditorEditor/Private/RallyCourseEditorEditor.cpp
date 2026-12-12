@@ -1,0 +1,88 @@
+#include "RallyCourseEditorEditor.h"
+#include "LevelEditor.h"
+#include "ToolMenus.h"
+#include "Editor.h"
+#include "EngineUtils.h"
+#include "RallyCourseActor.h"
+#include "Widgets/Docking/SDockTab.h"
+#include "Widgets/Layout/SBorder.h"
+#include "Widgets/Text/STextBlock.h"
+#include "Widgets/Input/SButton.h"
+
+static const FName RallyCourseEditorTabName(TEXT("RallyCourseEditorTab"));
+
+static FReply RebuildSelectedCourse()
+{
+    if (!GEditor) return FReply::Handled();
+    USelection* SelectedActors = GEditor->GetSelectedActors();
+    for (FSelectionIterator It(*SelectedActors); It; ++It)
+    {
+        if (ARallyCourseActor* Course = Cast<ARallyCourseActor>(*It))
+        {
+            Course->Modify();
+            Course->RebuildCourse();
+            return FReply::Handled();
+        }
+    }
+    return FReply::Handled();
+}
+
+static TSharedRef<SDockTab> SpawnRallyCourseTab(const FSpawnTabArgs&)
+{
+    return SNew(SDockTab)
+        .TabRole(ETabRole::NomadTab)
+        [
+            SNew(SBorder)
+            .Padding(16.0f)
+            [
+                SNew(SVerticalBox)
+                + SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 12)
+                [ SNew(STextBlock).Text(FText::FromString(TEXT("Rally Course Editor (UE 5.4)")))]
+                + SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 8)
+                [ SNew(STextBlock).Text(FText::FromString(TEXT("Node: 道路中心線と高低差を決定 / Point: Segment上の設定のみを編集")))]
+                + SVerticalBox::Slot().AutoHeight()
+                [ SNew(SButton)
+                    .Text(FText::FromString(TEXT("選択中のコースを再生成")))
+                    .OnClicked(FOnClicked::CreateStatic(&RebuildSelectedCourse)) ]
+            ]
+        ];
+}
+
+void FRallyCourseEditorEditorModule::StartupModule()
+{
+    FGlobalTabmanager::Get()->RegisterNomadTabSpawner(
+        RallyCourseEditorTabName,
+        FOnSpawnTab::CreateStatic(&SpawnRallyCourseTab))
+        .SetDisplayName(FText::FromString(TEXT("Rally Course Editor")))
+        .SetMenuType(ETabSpawnerMenuType::Hidden);
+    UToolMenus::RegisterStartupCallback(FSimpleMulticastDelegate::FDelegate::CreateRaw(this, &FRallyCourseEditorEditorModule::RegisterMenus));
+}
+
+void FRallyCourseEditorEditorModule::ShutdownModule()
+{
+    UnregisterMenus();
+    FGlobalTabmanager::Get()->UnregisterNomadTabSpawner(RallyCourseEditorTabName);
+}
+
+void FRallyCourseEditorEditorModule::RegisterMenus()
+{
+    if (!UToolMenus::IsToolMenusEnabled()) return;
+    UToolMenu* Menu = UToolMenus::Get()->ExtendMenu("LevelEditor.MainMenu.Window");
+    FToolMenuSection& Section = Menu->AddSection("RallyCourse", FText::FromString(TEXT("Rally Course")));
+    Section.AddMenuEntry(
+        "OpenRallyCourseEditor",
+        FText::FromString(TEXT("Rally Course Editor")),
+        FText::FromString(TEXT("Open the rally course editing panel")),
+        FSlateIcon(),
+        FUIAction(FExecuteAction::CreateLambda([]()
+        {
+            FGlobalTabmanager::Get()->TryInvokeTab(RallyCourseEditorTabName);
+        })));
+}
+
+void FRallyCourseEditorEditorModule::UnregisterMenus()
+{
+    if (UToolMenus::IsToolMenusEnabled()) UToolMenus::UnregisterOwner(this);
+}
+
+IMPLEMENT_MODULE(FRallyCourseEditorEditorModule, RallyCourseEditorEditor)
