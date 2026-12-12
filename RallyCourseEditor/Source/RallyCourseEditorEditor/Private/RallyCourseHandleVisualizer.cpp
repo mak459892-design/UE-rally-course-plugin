@@ -89,19 +89,24 @@ public:
             FRallyCoursePoint* Point = SelectedActor->CourseData->FindPoint(SelectedPointId);
             FRallyCourseSegment* Segment = Point ? SelectedActor->CourseData->FindSegment(Point->SegmentId) : nullptr;
             if (!Point || !Segment) return false;
-            FVector CurrentLocation, CurrentForward, CurrentRight;
-            if (!SelectedActor->GetEditorSegmentFrame(Point->SegmentId, Point->Alpha, CurrentLocation, CurrentForward, CurrentRight)) return false;
             const float AlphaStep = 0.001f;
-            const float CurrentAlpha = FMath::Clamp(Point->Alpha, 0.0f, 1.0f);
-            const float ProbeAlpha = CurrentAlpha < 0.5f
-                ? FMath::Min(CurrentAlpha + AlphaStep, 1.0f)
-                : FMath::Max(CurrentAlpha - AlphaStep, 0.0f);
-            FVector ProbeLocation, ProbeForward, ProbeRight;
-            if (FMath::IsNearlyEqual(ProbeAlpha, CurrentAlpha) || !SelectedActor->GetEditorSegmentFrame(Point->SegmentId, ProbeAlpha, ProbeLocation, ProbeForward, ProbeRight)) return false;
-            const FVector CurveDerivative = (ProbeLocation - CurrentLocation) / (ProbeAlpha - CurrentAlpha);
-            const float DerivativeLengthSquared = CurveDerivative.SizeSquared();
-            if (DerivativeLengthSquared <= KINDA_SMALL_NUMBER) return false;
-            Point->Alpha = FMath::Clamp(Point->Alpha + FVector::DotProduct(DeltaTranslate, CurveDerivative) / DerivativeLengthSquared, 0.0f, 1.0f);
+            const int32 SubstepCount = FMath::Clamp(FMath::CeilToInt(DeltaTranslate.Size() / 100.0f), 1, 16);
+            const FVector SubstepDelta = DeltaTranslate / static_cast<float>(SubstepCount);
+            for (int32 SubstepIndex = 0; SubstepIndex < SubstepCount; ++SubstepIndex)
+            {
+                FVector CurrentLocation, CurrentForward, CurrentRight;
+                if (!SelectedActor->GetEditorSegmentFrame(Point->SegmentId, Point->Alpha, CurrentLocation, CurrentForward, CurrentRight)) return false;
+                const float CurrentAlpha = FMath::Clamp(Point->Alpha, 0.0f, 1.0f);
+                const float ProbeAlpha = CurrentAlpha < 0.5f
+                    ? FMath::Min(CurrentAlpha + AlphaStep, 1.0f)
+                    : FMath::Max(CurrentAlpha - AlphaStep, 0.0f);
+                FVector ProbeLocation, ProbeForward, ProbeRight;
+                if (FMath::IsNearlyEqual(ProbeAlpha, CurrentAlpha) || !SelectedActor->GetEditorSegmentFrame(Point->SegmentId, ProbeAlpha, ProbeLocation, ProbeForward, ProbeRight)) return false;
+                const FVector CurveDerivative = (ProbeLocation - CurrentLocation) / (ProbeAlpha - CurrentAlpha);
+                const float DerivativeLengthSquared = CurveDerivative.SizeSquared();
+                if (DerivativeLengthSquared <= KINDA_SMALL_NUMBER) return false;
+                Point->Alpha = FMath::Clamp(Point->Alpha + FVector::DotProduct(SubstepDelta, CurveDerivative) / DerivativeLengthSquared, 0.0f, 1.0f);
+            }
         }
         SelectedActor->CourseData->MarkPackageDirty();
         SelectedActor->MarkPackageDirty();

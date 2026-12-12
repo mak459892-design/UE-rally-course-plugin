@@ -124,10 +124,10 @@ PointはSegment上の設定点です。Pointの設定はSegmentのCubic曲線パ
 
 摩擦は次の2系統で扱います。
 
-- Pointの境界ごとにCollision Meshを分割し、区間中央のPhysical MaterialまたはFrictionを適用
-- Point間の摩擦は、分割したCollision区間ごとのPhysical Materialとして物理へ反映
+- Pointの境界とPhysical Material切り替え位置でCollision Meshを分割し、各細分区間のPhysical MaterialまたはFrictionを適用
+- Point間の摩擦は、各区間を4分割したCollision MeshごとのPhysical Materialとして近似的に反映
 
-`GetFrictionAtSegmentAlpha`を使うと、Segmentと弧長位置から補間済み摩擦値を取得できます。Unreal EngineのPhysical MaterialはCollision Component単位で適用されるため、Point境界間を分割して区間ごとの変化を反映します。さらに細かく変化させる場合はPointを追加してください。
+`GetFrictionAtSegmentAlpha`を使うと、SegmentとAlpha位置から補間済み摩擦値を取得できます。Unreal EngineのPhysical MaterialはCollision Component単位で適用されるため、Point境界と切り替え位置を分割し、各区間を4分割して変化を近似します。さらに細かく変化させる場合はPointを追加してください。
 
 ## 車線マーキング
 

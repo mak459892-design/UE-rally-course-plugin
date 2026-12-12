@@ -1806,10 +1806,21 @@ void ARallyCourseActor::BuildSegmentCollisionMeshes()
         const float TrimStartAlpha = bTrimStart ? FMath::Clamp(JunctionRoadTrimDistance / FMath::Max(1.0f, SegmentLength), 0.0f, 0.45f) : 0.0f;
         const float TrimEndAlpha = bTrimEnd ? FMath::Clamp(JunctionRoadTrimDistance / FMath::Max(1.0f, SegmentLength), 0.0f, 0.45f) : 0.0f;
 
+        TArray<float> PointAlphas;
         TArray<float> Boundaries = { TrimStartAlpha, 1.0f - TrimEndAlpha };
         for (const FRallyCoursePoint& Point : CourseData->Points)
         {
-            if (Point.SegmentId == Segment.Id) Boundaries.Add(FMath::Clamp(Point.Alpha, TrimStartAlpha, 1.0f - TrimEndAlpha));
+            if (Point.SegmentId == Segment.Id) PointAlphas.Add(FMath::Clamp(Point.Alpha, TrimStartAlpha, 1.0f - TrimEndAlpha));
+        }
+        PointAlphas.Sort();
+        for (const float PointAlpha : PointAlphas) Boundaries.Add(PointAlpha);
+        if (PointAlphas.Num() > 0)
+        {
+            Boundaries.Add(FMath::Clamp(PointAlphas[0] * 0.5f, TrimStartAlpha, 1.0f - TrimEndAlpha));
+            for (int32 PointIndex = 0; PointIndex + 1 < PointAlphas.Num(); ++PointIndex)
+            {
+                Boundaries.Add((PointAlphas[PointIndex] + PointAlphas[PointIndex + 1]) * 0.5f);
+            }
         }
         Boundaries.Sort();
         for (int32 BoundaryIndex = Boundaries.Num() - 1; BoundaryIndex > 0; --BoundaryIndex)
@@ -1817,10 +1828,22 @@ void ARallyCourseActor::BuildSegmentCollisionMeshes()
             if (FMath::IsNearlyEqual(Boundaries[BoundaryIndex], Boundaries[BoundaryIndex - 1])) Boundaries.RemoveAt(BoundaryIndex);
         }
 
+        TArray<float> SubdividedBoundaries;
         for (int32 IntervalIndex = 0; IntervalIndex + 1 < Boundaries.Num(); ++IntervalIndex)
         {
-            const float StartAlpha = Boundaries[IntervalIndex];
-            const float EndAlpha = Boundaries[IntervalIndex + 1];
+            const float StartBoundary = Boundaries[IntervalIndex];
+            const float EndBoundary = Boundaries[IntervalIndex + 1];
+            if (EndBoundary - StartBoundary <= KINDA_SMALL_NUMBER) continue;
+            for (int32 SubdivisionIndex = 0; SubdivisionIndex < 4; ++SubdivisionIndex)
+            {
+                SubdividedBoundaries.Add(FMath::Lerp(StartBoundary, EndBoundary, static_cast<float>(SubdivisionIndex) / 4.0f));
+            }
+        }
+        if (Boundaries.Num() > 1) SubdividedBoundaries.Add(Boundaries.Last());
+        for (int32 IntervalIndex = 0; IntervalIndex + 1 < SubdividedBoundaries.Num(); ++IntervalIndex)
+        {
+            const float StartAlpha = SubdividedBoundaries[IntervalIndex];
+            const float EndAlpha = SubdividedBoundaries[IntervalIndex + 1];
             if (EndAlpha - StartAlpha <= KINDA_SMALL_NUMBER) continue;
             const int32 IntervalSamples = FMath::Max(1, FMath::CeilToInt(Samples * (EndAlpha - StartAlpha)));
             UProceduralMeshComponent* CollisionMesh = NewObject<UProceduralMeshComponent>(this);
