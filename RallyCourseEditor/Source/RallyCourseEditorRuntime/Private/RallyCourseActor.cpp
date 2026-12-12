@@ -446,6 +446,8 @@ void ARallyCourseActor::BuildLaneMesh()
                     const int32 LineCount = FMath::Max(1, FMath::CeilToInt(LaneCount) - 1);
                     if (LineIndex >= LineCount) break;
                     if (DoublePass == 1 && LaneSettings.Type != ERallyLaneType::Double) break;
+                    const float LineWeight = FMath::Clamp(LaneCount - static_cast<float>(LineIndex + 1), 0.0f, 1.0f);
+                    if (LineWeight <= KINDA_SMALL_NUMBER) continue;
 
                     FVector Location, Forward, Right;
                     if (!GetSegmentFrame(Segment, A, Location, Forward, Right)) continue;
@@ -463,7 +465,7 @@ void ARallyCourseActor::BuildLaneMesh()
                     const FVector SurfaceUp = FVector::CrossProduct(Forward, BankedRight).GetSafeNormal();
                     const float Crown = RallyCoursePrivate::CrownOffset(RoadSettings.Crown, LineNormalized, CenterOffset);
                     const FVector Center = Location + BankedRight * CenterOffset + SurfaceUp * (Crown + LaneSettings.HeightOffset);
-                    const float HalfLineWidth = LaneSettings.Width * 0.5f;
+                    const float HalfLineWidth = LaneSettings.Width * 0.5f * LineWeight;
                     const bool bDashed = LaneSettings.Type == ERallyLaneType::Dashed;
                     const float PatternLength = FMath::Max(1.0f, LaneSettings.DashLength + LaneSettings.DashGap);
                     const float Distance = DistanceBeforeSegment + EstimateSegmentDistance(Segment, A);
