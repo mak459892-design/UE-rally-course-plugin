@@ -59,9 +59,11 @@ public:
 #endif
 
 private:
+    void UpdateAutoTangents();
     void RebuildSplineFromNodes();
     void BuildRoadMesh();
     void BuildLaneMesh();
     bool GetSegmentFrame(const FRallyCourseSegment& Segment, float Alpha, FVector& OutLocation, FVector& OutForward, FVector& OutRight) const;
     FRallyRoadSettings EvaluateSettings(const FRallyCourseSegment& Segment, float Alpha) const;
+    FRallyLaneSettings EvaluateLaneSettings(const FRallyCourseSegment& Segment, float Alpha) const;
 };

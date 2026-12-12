@@ -4,6 +4,8 @@
 #include "Engine/DataAsset.h"
 #include "RallyCourseData.generated.h"
 
+class UStaticMesh;
+
 UENUM(BlueprintType)
 enum class ERallyInterpolationMode : uint8
 {
@@ -38,6 +40,17 @@ enum class ERallyLaneType : uint8
     Solid,
     Dashed,
     Double,
+    Custom
+};
+
+UENUM(BlueprintType)
+enum class ERallyAccessoryCategory : uint8
+{
+    Sidewalk,
+    Fence,
+    RetainingWall,
+    GuardRail,
+    Curb,
     Custom
 };
 
@@ -153,6 +166,45 @@ struct RALLYCOURSEEDITORRUNTIME_API FRallyLaneSettings
 };
 
 USTRUCT(BlueprintType)
+struct RALLYCOURSEEDITORRUNTIME_API FRallyAccessorySettings
+{
+    GENERATED_BODY()
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Accessory")
+    bool bEnabled = false;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Accessory")
+    ERallyAccessoryCategory Category = ERallyAccessoryCategory::Custom;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Accessory")
+    FName ShapeName = NAME_None;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Accessory")
+    TObjectPtr<UStaticMesh> ImportedProfile = nullptr;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Accessory", meta=(ClampMin="-1", ClampMax="1"))
+    int32 Side = 1;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Accessory")
+    float RoadEdgeOffset = 0.0f;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Accessory")
+    float HeightOffset = 0.0f;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Accessory", meta=(ClampMin="0.01"))
+    FVector2D Scale = FVector2D(1.0f, 1.0f);
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Accessory", meta=(ClampMin="0.0", ClampMax="1.0"))
+    float StartAlpha = 0.0f;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Accessory", meta=(ClampMin="0.0", ClampMax="1.0"))
+    float EndAlpha = 1.0f;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Accessory")
+    TObjectPtr<UMaterialInterface> Material = nullptr;
+};
+
+USTRUCT(BlueprintType)
 struct RALLYCOURSEEDITORRUNTIME_API FRallyCourseNode
 {
     GENERATED_BODY()
@@ -216,6 +268,9 @@ struct RALLYCOURSEEDITORRUNTIME_API FRallyCourseSegment
 
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Segment")
     TArray<FGuid> PointIds;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Segment|Accessories")
+    TArray<FRallyAccessorySettings> Accessories;
 };
 
 UCLASS(BlueprintType)
