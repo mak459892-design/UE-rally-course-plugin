@@ -24,7 +24,7 @@ UE5.9向けのラリーコース制作プラグインです。道路の中心線
 
 ## UE5.9 PCG／World Partition環境生成
 
-`RallyCourseActor` の `Course|OpenWorld|PCG` カテゴリで `bEnableEnvironmentGeneration` を有効にし、UE5.9で作成した `EnvironmentPCGGraph` を指定して **Rebuild Environment** または **Rebuild Course** を実行します。`EnvironmentGenerationRadius` はPCG生成範囲の基準となる非表示Boundsへ反映されます。`Clear Environment` で、このActorが生成したPCGコンポーネントを消去できます。
+`RallyCourseActor` の `Course|OpenWorld|PCG` カテゴリで `bEnableEnvironmentGeneration` を有効にし、UE5.9で作成した `EnvironmentPCGGraph` を指定して **Rebuild Environment** または **Rebuild Course** を実行します。`EnvironmentGenerationRadius` はコース全体を覆う非表示Boundsの外側マージンです。Boundsの中心はNode範囲の中心で、X／YのExtentはNode範囲の半寸法にこのマージンを加えます。Nodeがない場合だけ半径をExtentとして使います。`Clear Environment` で、このActorが生成したPCGコンポーネントを消去できます。
 
 PCGグラフ側では、Surface Sampler／Landscape入力から植生・岩・小物を生成し、道路を避けるマスクや距離条件をグラフに設定してください。UE公式のWorld Partition連携仕様に従い、生成元ActorをData LayerとHLOD Layerへ割り当て、Spawn Actor／Create Target ActorのData Layer Source TypeとHLOD Source TypeをSelfにすると、生成Actorへ同じレイヤーを継承できます。`EnvironmentDataLayerLabel` と `EnvironmentHLODLayerLabel` はプロジェクト側のレイヤー命名を記録する設定値です。Data Layerアセット自体の割り当てはUE5.9 World Settings／Data Layersウィンドウで行います。
 

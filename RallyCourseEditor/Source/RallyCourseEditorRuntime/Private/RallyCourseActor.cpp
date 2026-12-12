@@ -181,7 +181,25 @@ void ARallyCourseActor::RebuildEnvironment()
     if (EnvironmentGenerationBounds)
     {
         const float Radius = FMath::Max(100.0f, EnvironmentGenerationRadius);
-        EnvironmentGenerationBounds->SetBoxExtent(FVector(Radius, Radius, FMath::Max(1000.0f, Radius * 0.25f)));
+        FBox CourseBounds(EForceInit::ForceInit);
+        if (CourseData)
+        {
+            for (const FRallyCourseNode& Node : CourseData->Nodes) CourseBounds += Node.Location;
+        }
+        if (CourseBounds.IsValid)
+        {
+            const FVector CourseCenter = CourseBounds.GetCenter();
+            const FVector CourseExtent = CourseBounds.GetExtent();
+            EnvironmentGenerationBounds->SetWorldLocation(CourseCenter);
+            EnvironmentGenerationBounds->SetBoxExtent(FVector(
+                CourseExtent.X + Radius,
+                CourseExtent.Y + Radius,
+                FMath::Max(1000.0f, CourseExtent.Z + Radius * 0.25f)));
+        }
+        else
+        {
+            EnvironmentGenerationBounds->SetBoxExtent(FVector(Radius, Radius, FMath::Max(1000.0f, Radius * 0.25f)));
+        }
     }
 
     if (EnvironmentPCGComponent)
@@ -221,9 +239,52 @@ void ARallyCourseActor::BuildEnvironmentPCG()
     EnvironmentPCGComponent->Generate();
 }
 
+void ARallyCourseActor::RestorePreviousLandscapeIfTargetChanged()
+{
+#if WITH_EDITOR
+    if (!LandscapeCutBaselineLandscape || LandscapeCutBaselineLandscape == TargetLandscape ||
+        LandscapeCutBaselineHeightData.Num() == 0 || LandscapeCutAppliedHeightData.Num() != LandscapeCutBaselineHeightData.Num()) return;
+    ULandscapeInfo* PreviousLandscapeInfo = LandscapeCutBaselineLandscape->GetLandscapeInfo();
+    const int32 PreviousWidth = LandscapeCutBaselineMaxX - LandscapeCutBaselineMinX + 1;
+    const int32 PreviousHeight = LandscapeCutBaselineMaxY - LandscapeCutBaselineMinY + 1;
+    const int64 PreviousVertexCount = static_cast<int64>(PreviousWidth) * static_cast<int64>(PreviousHeight);
+    if (PreviousLandscapeInfo && PreviousWidth > 0 && PreviousHeight > 0 &&
+        PreviousVertexCount <= static_cast<int64>(TNumericLimits<int32>::Max()) &&
+        LandscapeCutBaselineHeightData.Num() == PreviousVertexCount)
+    {
+        TArray<uint16> PreviousCurrentData;
+        PreviousCurrentData.SetNumUninitialized(LandscapeCutBaselineHeightData.Num());
+        FHeightmapAccessor<false> PreviousAccessor(PreviousLandscapeInfo);
+        PreviousAccessor.GetDataFast(LandscapeCutBaselineMinX, LandscapeCutBaselineMinY, LandscapeCutBaselineMaxX, LandscapeCutBaselineMaxY, PreviousCurrentData.GetData());
+        if (PreviousCurrentData == LandscapeCutAppliedHeightData)
+        {
+            FScopedTransaction RestoreTransaction(NSLOCTEXT("RallyCourse", "RestorePreviousLandscape", "Restore Previous Rally Landscape"));
+            LandscapeCutBaselineLandscape->Modify();
+            PreviousLandscapeInfo->ModifyObject();
+            FHeightmapAccessor<false> RestorePreviousAccessor(PreviousLandscapeInfo);
+            RestorePreviousAccessor.SetData(LandscapeCutBaselineMinX, LandscapeCutBaselineMinY, LandscapeCutBaselineMaxX, LandscapeCutBaselineMaxY, LandscapeCutBaselineHeightData.GetData());
+            RestorePreviousAccessor.Flush();
+            LandscapeCutBaselineLandscape->MarkPackageDirty();
+        }
+        else
+        {
+            UE_LOG(LogTemp, Warning, TEXT("RallyCourse: Previous Landscape was changed externally; preserving it while switching targets."));
+        }
+    }
+    LandscapeCutBaselineLandscape = nullptr;
+    LandscapeCutBaselineHeightData.Reset();
+    LandscapeCutAppliedHeightData.Reset();
+    LandscapeCutBaselineMinX = 0;
+    LandscapeCutBaselineMinY = 0;
+    LandscapeCutBaselineMaxX = -1;
+    LandscapeCutBaselineMaxY = -1;
+#endif
+}
+
 void ARallyCourseActor::RebuildLandscapeHeightmap()
 {
 #if WITH_EDITOR
+    RestorePreviousLandscapeIfTargetChanged();
     if (!TargetLandscape || !CourseData)
     {
         UE_LOG(LogTemp, Warning, TEXT("RallyCourse: Landscape target and CourseData are required for heightmap cutting or fill."));
@@ -533,6 +594,10 @@ void ARallyCourseActor::RebuildLandscapeHeightmap()
 
     const int32 Width = MaxX - MinX + 1;
     const int32 Height = MaxY - MinY + 1;
+    const float InnerWidth = FMath::Max(0.0f, LandscapeCutWidth);
+    const float BlendWidth = FMath::Max(0.0f, LandscapeBlendWidth);
+    const float FillWidth = bEnableLandscapeFill ? FMath::Max(0.0f, LandscapeFillWidth) : 0.0f;
+    const float FillBlendWidth = bEnableLandscapeFill ? FMath::Max(0.0f, LandscapeFillBlendWidth) : 0.0f;
     TArray<uint16> HeightData;
     HeightData.SetNumUninitialized(Width * Height);
     FHeightmapAccessor<false> HeightmapAccessor(LandscapeInfo);
@@ -544,10 +609,38 @@ void ARallyCourseActor::RebuildLandscapeHeightmap()
     LandscapeCutBaselineMaxY = MaxY;
     LandscapeCutBaselineHeightData = HeightData;
 
-    const float InnerWidth = FMath::Max(0.0f, LandscapeCutWidth);
-    const float BlendWidth = FMath::Max(0.0f, LandscapeBlendWidth);
-    const float FillWidth = bEnableLandscapeFill ? FMath::Max(0.0f, LandscapeFillWidth) : 0.0f;
-    const float FillBlendWidth = bEnableLandscapeFill ? FMath::Max(0.0f, LandscapeFillBlendWidth) : 0.0f;
+    const float MaxSpatialInfluence = FMath::Max(
+        FMath::Max(GridCutWidthX + GridBlendWidthX, GridFillWidthX + GridFillBlendWidthX),
+        FMath::Max(GridCutWidthY + GridBlendWidthY, GridFillWidthY + GridFillBlendWidthY));
+    const float SpatialCellSize = FMath::Max(1.0f, FMath::Min(MaxSpatialInfluence, 2048.0f));
+    const int32 SpatialQueryRadius = FMath::Max(1, FMath::CeilToInt(MaxSpatialInfluence / SpatialCellSize) + 1);
+    TMap<FIntPoint, TArray<int32>> SampleGrid;
+    TMap<FIntPoint, TArray<int32>> BoundaryLineGrid;
+    auto GetSpatialCell = [SpatialCellSize](const FVector2D& Point) -> FIntPoint
+    {
+        return FIntPoint(FMath::FloorToInt(Point.X / SpatialCellSize), FMath::FloorToInt(Point.Y / SpatialCellSize));
+    };
+    for (int32 SampleIndex = 0; SampleIndex < Samples.Num(); ++SampleIndex)
+    {
+        SampleGrid.FindOrAdd(GetSpatialCell(FVector2D(Samples[SampleIndex].LandscapeLocalLocation))).Add(SampleIndex);
+    }
+    for (int32 LineIndex = 0; LineIndex < AccessoryBoundaryLines.Num(); ++LineIndex)
+    {
+        const FAccessoryBoundaryLine& Line = AccessoryBoundaryLines[LineIndex];
+        const FVector2D Delta = Line.End - Line.Start;
+        const int32 StepCount = FMath::Max(1, FMath::CeilToInt(Delta.Size() / FMath::Max(1.0f, SpatialCellSize * 0.5f)));
+        FIntPoint LastCell(TNumericLimits<int32>::Min(), TNumericLimits<int32>::Min());
+        for (int32 Step = 0; Step <= StepCount; ++Step)
+        {
+            const float Alpha = static_cast<float>(Step) / static_cast<float>(StepCount);
+            const FIntPoint Cell = GetSpatialCell(FMath::Lerp(Line.Start, Line.End, Alpha));
+            if (Cell != LastCell)
+            {
+                BoundaryLineGrid.FindOrAdd(Cell).Add(LineIndex);
+                LastCell = Cell;
+            }
+        }
+    }
     auto DistanceToBoundaryLine = [GridScaleX, GridScaleY](const FVector2D& Point, const FAccessoryBoundaryLine& Line, float& OutAlpha) -> float
     {
         const FVector2D ScaledPoint(Point.X * GridScaleX, Point.Y * GridScaleY);
@@ -568,27 +661,48 @@ void ARallyCourseActor::RebuildLandscapeHeightmap()
             float NearestDistance = TNumericLimits<float>::Max();
             float NearestRoadWorldZ = 0.0f;
             bool bNearestIsExactBoundary = false;
-            for (const FRoadHeightSample& Sample : Samples)
+            const FIntPoint CenterCell = GetSpatialCell(LandscapeLocalXY);
+            for (int32 CellY = CenterCell.Y - SpatialQueryRadius; CellY <= CenterCell.Y + SpatialQueryRadius; ++CellY)
             {
-                const float DeltaX = (LandscapeLocalXY.X - Sample.LandscapeLocalLocation.X) * GridScaleX;
-                const float DeltaY = (LandscapeLocalXY.Y - Sample.LandscapeLocalLocation.Y) * GridScaleY;
-                const float Distance = FMath::Sqrt(DeltaX * DeltaX + DeltaY * DeltaY);
-                if (Distance < NearestDistance)
+                for (int32 CellX = CenterCell.X - SpatialQueryRadius; CellX <= CenterCell.X + SpatialQueryRadius; ++CellX)
                 {
-                    NearestDistance = Distance;
-                    NearestRoadWorldZ = Sample.WorldSurfaceZ;
-                    bNearestIsExactBoundary = Sample.bExactBoundary;
+                    if (const TArray<int32>* CellSamples = SampleGrid.Find(FIntPoint(CellX, CellY)))
+                    {
+                        for (const int32 SampleIndex : *CellSamples)
+                        {
+                            const FRoadHeightSample& Sample = Samples[SampleIndex];
+                            const float DeltaX = (LandscapeLocalXY.X - Sample.LandscapeLocalLocation.X) * GridScaleX;
+                            const float DeltaY = (LandscapeLocalXY.Y - Sample.LandscapeLocalLocation.Y) * GridScaleY;
+                            const float Distance = FMath::Sqrt(DeltaX * DeltaX + DeltaY * DeltaY);
+                            if (Distance < NearestDistance)
+                            {
+                                NearestDistance = Distance;
+                                NearestRoadWorldZ = Sample.WorldSurfaceZ;
+                                bNearestIsExactBoundary = Sample.bExactBoundary;
+                            }
+                        }
+                    }
                 }
             }
-            for (const FAccessoryBoundaryLine& BoundaryLine : AccessoryBoundaryLines)
+            for (int32 CellY = CenterCell.Y - SpatialQueryRadius; CellY <= CenterCell.Y + SpatialQueryRadius; ++CellY)
             {
-                float BoundaryAlpha = 0.0f;
-                const float BoundaryDistance = DistanceToBoundaryLine(LandscapeLocalXY, BoundaryLine, BoundaryAlpha);
-                if (BoundaryDistance <= NearestDistance)
+                for (int32 CellX = CenterCell.X - SpatialQueryRadius; CellX <= CenterCell.X + SpatialQueryRadius; ++CellX)
                 {
-                    NearestDistance = BoundaryDistance;
-                    NearestRoadWorldZ = FMath::Lerp(BoundaryLine.StartWorldZ, BoundaryLine.EndWorldZ, BoundaryAlpha);
-                    bNearestIsExactBoundary = true;
+                    if (const TArray<int32>* CellLines = BoundaryLineGrid.Find(FIntPoint(CellX, CellY)))
+                    {
+                        for (const int32 LineIndex : *CellLines)
+                        {
+                            const FAccessoryBoundaryLine& BoundaryLine = AccessoryBoundaryLines[LineIndex];
+                            float BoundaryAlpha = 0.0f;
+                            const float BoundaryDistance = DistanceToBoundaryLine(LandscapeLocalXY, BoundaryLine, BoundaryAlpha);
+                            if (BoundaryDistance <= NearestDistance)
+                            {
+                                NearestDistance = BoundaryDistance;
+                                NearestRoadWorldZ = FMath::Lerp(BoundaryLine.StartWorldZ, BoundaryLine.EndWorldZ, BoundaryAlpha);
+                                bNearestIsExactBoundary = true;
+                            }
+                        }
+                    }
                 }
             }
             const float CutStart = InnerWidth;
@@ -639,20 +753,55 @@ void ARallyCourseActor::RebuildLandscapeHeightmap()
 void ARallyCourseActor::UpdateAutoTangents()
 {
     if (!CourseData) return;
-    for (int32 Index = 0; Index < CourseData->Nodes.Num(); ++Index)
+    for (FRallyCourseNode& Node : CourseData->Nodes)
     {
-        FRallyCourseNode& Node = CourseData->Nodes[Index];
         if (!Node.bAutoTangent) continue;
 
-        const FVector Previous = Index > 0 ? CourseData->Nodes[Index - 1].Location : Node.Location;
-        const FVector Next = Index + 1 < CourseData->Nodes.Num() ? CourseData->Nodes[Index + 1].Location : Node.Location;
-        FVector Tangent = (Next - Previous) * 0.5f;
-        if (Tangent.IsNearlyZero() && Index + 1 < CourseData->Nodes.Num())
+        FVector ArriveDirectionSum = FVector::ZeroVector;
+        FVector LeaveDirectionSum = FVector::ZeroVector;
+        float ArriveDistanceSum = 0.0f;
+        float LeaveDistanceSum = 0.0f;
+        int32 ArriveCount = 0;
+        int32 LeaveCount = 0;
+        for (const FRallyCourseSegment& Segment : CourseData->Segments)
         {
-            Tangent = CourseData->Nodes[Index + 1].Location - Node.Location;
+            const FRallyCourseNode* StartNode = CourseData->FindNode(Segment.StartNodeId);
+            const FRallyCourseNode* EndNode = CourseData->FindNode(Segment.EndNodeId);
+            if (!StartNode || !EndNode) continue;
+            const bool bIsStart = Segment.StartNodeId == Node.Id;
+            const bool bIsEnd = Segment.EndNodeId == Node.Id;
+            if (!bIsStart && !bIsEnd) continue;
+            const FVector Offset = bIsStart ? EndNode->Location - Node.Location : Node.Location - StartNode->Location;
+            const float Distance = Offset.Size();
+            if (Distance <= KINDA_SMALL_NUMBER) continue;
+            if (bIsStart)
+            {
+                LeaveDirectionSum += Offset / Distance;
+                LeaveDistanceSum += Distance;
+                ++LeaveCount;
+            }
+            if (bIsEnd)
+            {
+                ArriveDirectionSum += Offset / Distance;
+                ArriveDistanceSum += Distance;
+                ++ArriveCount;
+            }
         }
-        Node.ArriveTangent = Tangent;
-        Node.LeaveTangent = Tangent;
+        if (ArriveCount == 0 && LeaveCount == 0) continue;
+        if (ArriveCount == 0)
+        {
+            ArriveDirectionSum = LeaveDirectionSum;
+            ArriveDistanceSum = LeaveDistanceSum;
+            ArriveCount = LeaveCount;
+        }
+        if (LeaveCount == 0)
+        {
+            LeaveDirectionSum = ArriveDirectionSum;
+            LeaveDistanceSum = ArriveDistanceSum;
+            LeaveCount = ArriveCount;
+        }
+        Node.ArriveTangent = ArriveDirectionSum.GetSafeNormal() * FMath::Max(1.0f, (ArriveDistanceSum / ArriveCount) * 0.5f);
+        Node.LeaveTangent = LeaveDirectionSum.GetSafeNormal() * FMath::Max(1.0f, (LeaveDistanceSum / LeaveCount) * 0.5f);
     }
 }
 
@@ -674,6 +823,11 @@ void ARallyCourseActor::RebuildSplineFromNodes()
 FGuid ARallyCourseActor::AddNode(const FVector& WorldLocation)
 {
     if (!CourseData) return FGuid();
+#if WITH_EDITOR
+    FScopedTransaction Transaction(NSLOCTEXT("RallyCourse", "AddNode", "Add Rally Course Node"));
+#endif
+    Modify();
+    CourseData->Modify();
     FRallyCourseNode Node;
     Node.Id = FGuid::NewGuid();
     Node.Location = WorldLocation;
@@ -687,6 +841,8 @@ FGuid ARallyCourseActor::AddNode(const FVector& WorldLocation)
         Segment.EndNodeId = CourseData->Nodes.Last().Id;
         CourseData->Segments.Add(Segment);
     }
+    CourseData->MarkPackageDirty();
+    MarkPackageDirty();
     RebuildCourse();
     return Node.Id;
 }
@@ -696,12 +852,19 @@ bool ARallyCourseActor::RemoveNode(const FGuid& NodeId)
     if (!CourseData) return false;
     const int32 NodeIndex = CourseData->Nodes.IndexOfByPredicate([&NodeId](const FRallyCourseNode& N) { return N.Id == NodeId; });
     if (NodeIndex == INDEX_NONE) return false;
+#if WITH_EDITOR
+    FScopedTransaction Transaction(NSLOCTEXT("RallyCourse", "RemoveNode", "Remove Rally Course Node"));
+#endif
+    Modify();
+    CourseData->Modify();
     CourseData->Nodes.RemoveAt(NodeIndex);
     CourseData->Segments.RemoveAll([&NodeId](const FRallyCourseSegment& S) { return S.StartNodeId == NodeId || S.EndNodeId == NodeId; });
     CourseData->Points.RemoveAll([this](const FRallyCoursePoint& P)
     {
         return !CourseData->Segments.ContainsByPredicate([&P](const FRallyCourseSegment& S) { return S.Id == P.SegmentId; });
     });
+    CourseData->MarkPackageDirty();
+    MarkPackageDirty();
     RebuildCourse();
     return true;
 }
@@ -711,6 +874,11 @@ FGuid ARallyCourseActor::AddPointToSegment(const FGuid& SegmentId, float Alpha)
     if (!CourseData) return FGuid();
     FRallyCourseSegment* Segment = CourseData->FindSegment(SegmentId);
     if (!Segment) return FGuid();
+#if WITH_EDITOR
+    FScopedTransaction Transaction(NSLOCTEXT("RallyCourse", "AddPoint", "Add Rally Course Point"));
+#endif
+    Modify();
+    CourseData->Modify();
     FRallyCoursePoint Point;
     Point.Id = FGuid::NewGuid();
     Point.SegmentId = SegmentId;
@@ -719,6 +887,8 @@ FGuid ARallyCourseActor::AddPointToSegment(const FGuid& SegmentId, float Alpha)
     Point.LaneSettings = Segment->LaneSettings;
     CourseData->Points.Add(Point);
     Segment->PointIds.Add(Point.Id);
+    CourseData->MarkPackageDirty();
+    MarkPackageDirty();
     RebuildCourse();
     return Point.Id;
 }
@@ -728,7 +898,14 @@ bool ARallyCourseActor::MovePointOnSegment(const FGuid& PointId, float Alpha)
     if (!CourseData) return false;
     FRallyCoursePoint* Point = CourseData->FindPoint(PointId);
     if (!Point) return false;
+#if WITH_EDITOR
+    FScopedTransaction Transaction(NSLOCTEXT("RallyCourse", "MovePoint", "Move Rally Course Point"));
+#endif
+    Modify();
+    CourseData->Modify();
     Point->Alpha = FMath::Clamp(Alpha, 0.0f, 1.0f);
+    CourseData->MarkPackageDirty();
+    MarkPackageDirty();
     RebuildCourse();
     return true;
 }
@@ -2088,6 +2265,10 @@ void ARallyCourseActor::BuildAccessoryMesh()
 void ARallyCourseActor::PostEditChangeProperty(FPropertyChangedEvent& PropertyChangedEvent)
 {
     Super::PostEditChangeProperty(PropertyChangedEvent);
+    if (PropertyChangedEvent.Property && PropertyChangedEvent.Property->GetFName() == GET_MEMBER_NAME_CHECKED(ARallyCourseActor, TargetLandscape))
+    {
+        RestorePreviousLandscapeIfTargetChanged();
+    }
     RebuildCourse();
 }
 #endif

@@ -37,7 +37,7 @@ static TSharedRef<SDockTab> SpawnRallyCourseTab(const FSpawnTabArgs&)
             [
                 SNew(SVerticalBox)
                 + SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 12)
-                [ SNew(STextBlock).Text(FText::FromString(TEXT("Rally Course Editor (UE 5.4)")))]
+                [ SNew(STextBlock).Text(FText::FromString(TEXT("Rally Course Editor (UE 5.9)")))]
                 + SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 8)
                 [ SNew(STextBlock).Text(FText::FromString(TEXT("Node: 道路中心線と高低差を決定 / Point: Segment上の設定のみを編集")))]
                 + SVerticalBox::Slot().AutoHeight()

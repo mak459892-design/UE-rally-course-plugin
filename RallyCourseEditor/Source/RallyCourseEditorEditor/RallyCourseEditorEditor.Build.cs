@@ -8,7 +8,7 @@ public class RallyCourseEditorEditor : ModuleRules
         PublicDependencyModuleNames.AddRange(new[]
         {
             "Core", "CoreUObject", "Engine", "Slate", "SlateCore", "UnrealEd",
-            "LevelEditor", "PropertyEditor", "EditorStyle", "RallyCourseEditorRuntime"
+            "LevelEditor", "PropertyEditor", "RallyCourseEditorRuntime"
         });
         PrivateDependencyModuleNames.AddRange(new[] { "Projects", "ToolMenus", "InputCore" });
     }

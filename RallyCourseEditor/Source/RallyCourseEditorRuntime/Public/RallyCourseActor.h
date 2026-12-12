@@ -171,6 +171,9 @@ private:
     void BuildSegmentCollisionMeshes();
     void BuildEnvironmentPCG();
     void ApplyGeneratedPhysicalMaterial();
+#if WITH_EDITOR
+    void RestorePreviousLandscapeIfTargetChanged();
+#endif
     TArray<int32> GetOrderedSegmentIndices() const;
     bool GetSegmentFrame(const FRallyCourseSegment& Segment, float Alpha, FVector& OutLocation, FVector& OutForward, FVector& OutRight) const;
     float EstimateSegmentDistance(const FRallyCourseSegment& Segment, float Alpha) const;
