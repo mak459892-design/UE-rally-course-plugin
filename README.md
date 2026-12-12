@@ -4,22 +4,20 @@ UE5.4向けのラリーコース制作プラグインです。道路の中心線
 
 ## 導入
 
-`RallyCourseEditor` フォルダをUE5.4プロジェクトの `Plugins/` にコピーし、`.uproject` のVisual Studio project filesを再生成してC++ Editorターゲットをビルドしてください。`ProceduralMeshComponent` が有効であることを確認してください。レベルに `RallyCourseActor` を配置し、`URallyCourseData` のData Assetを指定して **Rebuild Course** を実行します。Windowメニューから **Rally Course Editor** タブも開けます。
+`RallyCourseEditor` フォルダをUE5.4プロジェクトの `Plugins/` にコピーし、Visual Studio project filesを再生成してC++ Editorターゲットをビルドしてください。`ProceduralMeshComponent` が有効であることを確認してください。レベルに `RallyCourseActor` を配置し、`URallyCourseData` のData Assetを指定して **Rebuild Course** を実行します。
 
-## 今回の修正内容
+## 今回の修正
 
-道路メッシュは横断方向を8分割して生成するよう変更しました。クラウンの有効状態、形状、頂点位置、高さ、傾斜、丸みを横断頂点へ適用し、バンク角とは別に同時適用します。RoughnessはSegment境界でリセットしない決定的なPerlin Noiseとして路面頂点を変形します。
+道路と車線の三角形 winding を表面が上向きになる順序へ統一し、ローカル変換後も対応する法線を使用します。クラウンは横断方向を分割した頂点へ適用し、RoughnessはSegment番号ではなくコース全体の曲線実距離を入力にした決定的Perlin Noiseで生成します。これによりSegment境界でノイズ座標がリセットされません。
 
-車線はLaneCountに応じた車線境界を独立した帯として生成します。Solid、Dashed、Doubleを実際に処理し、点線の長さ・間隔はSegmentをまたいだ累積距離を基準にします。LaneSettings.Materialを生成セクションへ設定し、幅・高さ・左右位置にも反映します。
+点線の距離もNode間の直線距離ではなく、Cubic曲線を32分割して求めた近似弧長を使います。道路凹凸と車線パターンで同じ距離基準を共有します。補間設定は前側Point固定ではなく、前後PointのStrength、Influence、Modeを補間区間の位置に応じて合成します。
 
-Point間の数値補間は項目ごとに設定されたInterpolation Mode、Strength、Influenceを使います。Linear、SmoothStep、Cubicを実処理し、離散値である車線数・車線種別・マテリアル・道路種別・クラウン形状は切り替え補間にしています。NodeのbAutoTangentが有効な場合は、前後Node位置から接線を毎回再計算します。
+車線数は切り替え区間で連続値として評価し、境界位置を段階的に移動させます。Solid、Dashed、Double、車線幅、高さ、左右位置、点線長、点線間隔、マテリアルを独立車線メッシュへ反映します。
 
-道路頂点はワールド座標で形状計算した後、RoadMesh／LaneMeshのコンポーネントローカル座標へ変換してから登録します。そのためActorの移動・回転・拡大縮小に対してメッシュ位置がずれない構造にしています。
+付属物は `FRallyAccessorySettings` の `ImportedProfile` に指定したStatic MeshのLOD0断面を読み込み、ProfileのYを横方向、Zを高さ方向としてSegment沿いに押し出します。左右、道路端からの距離、高さ、スケール、生成開始／終了位置、マテリアルに対応します。歩道・柵・擁壁・ガードレール・縁石・カスタムカテゴリを同じ仕組みで扱えます。生成は `Rebuild Accessories Only` または `Rebuild Course` から実行します。
 
-## 付属物
+## 対象外
 
-歩道・柵・擁壁・ガードレール・縁石を表す `FRallyAccessorySettings` と、Segmentごとの付属物配列を追加しました。インポート元の `UStaticMesh`、カテゴリ、左右、道路端からの距離、高さ、倍率、生成区間、マテリアルを保持できます。
+道路周辺の地形生成と、割れ目・ひび割れの生成は今回も実装対象外です。断面形状のFBX／OBJ／glTFインポートUI、断面形状ライブラリ、3Dビューポート上のNode／Pointハンドルは次段階です。現在はUEへインポート済みのStatic Meshを断面アセットとして指定してください。
 
-ただし、断面形状を読み込んでSegmentに沿って押し出す実生成処理はまだ未実装です。次段階ではProfileImporter、ProfileLibrary、AccessoryGeneratorを追加し、このデータを使って左右独立の連続メッシュを生成します。地形生成と道路の割れ目・ひび割れは今回の対象外です。
-
-UE5本体がない環境ではUnrealHeaderToolと実コンパイルを実行できません。導入後は、まずUE5.4のC++ EditorターゲットをビルドしてAPI差分を確認してください。
+UE本体がない環境ではUnrealHeaderToolと実コンパイルを実行できません。導入後はUE5.4のC++ EditorターゲットをビルドしてAPI差分を確認してください。

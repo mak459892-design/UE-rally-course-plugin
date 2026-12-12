@@ -27,6 +27,9 @@ public:
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Course|Generated")
     TObjectPtr<UProceduralMeshComponent> LaneMesh;
 
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Course|Generated")
+    TObjectPtr<UProceduralMeshComponent> AccessoryMesh;
+
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Course")
     TObjectPtr<URallyCourseData> CourseData;
 
@@ -41,6 +44,9 @@ public:
 
     UFUNCTION(CallInEditor, BlueprintCallable, Category="Course|Generation")
     void RebuildLanesOnly();
+
+    UFUNCTION(CallInEditor, BlueprintCallable, Category="Course|Generation")
+    void RebuildAccessoriesOnly();
 
     UFUNCTION(BlueprintCallable, Category="Course|Editing")
     FGuid AddNode(const FVector& WorldLocation);
@@ -63,7 +69,10 @@ private:
     void RebuildSplineFromNodes();
     void BuildRoadMesh();
     void BuildLaneMesh();
+    void BuildAccessoryMesh();
     bool GetSegmentFrame(const FRallyCourseSegment& Segment, float Alpha, FVector& OutLocation, FVector& OutForward, FVector& OutRight) const;
+    float EstimateSegmentDistance(const FRallyCourseSegment& Segment, float Alpha) const;
     FRallyRoadSettings EvaluateSettings(const FRallyCourseSegment& Segment, float Alpha) const;
     FRallyLaneSettings EvaluateLaneSettings(const FRallyCourseSegment& Segment, float Alpha) const;
+    float EvaluateLaneCount(const FRallyCourseSegment& Segment, float Alpha) const;
 };

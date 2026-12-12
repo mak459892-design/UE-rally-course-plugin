@@ -1,4 +1,6 @@
 #include "RallyCourseActor.h"
+#include "Engine/StaticMesh.h"
+#include "StaticMeshResources.h"
 
 namespace RallyCoursePrivate
 {
@@ -31,6 +33,16 @@ static float ApplyInterpolation(float T, const FRallyInterpolationSettings& Sett
 static float InterpolateValue(float A, float B, float T, const FRallyInterpolationSettings& Settings)
 {
     return FMath::Lerp(A, B, ApplyInterpolation(T, Settings));
+}
+
+static FRallyInterpolationSettings BlendInterpolationSettings(const FRallyInterpolationSettings& A, const FRallyInterpolationSettings& B, float T)
+{
+    FRallyInterpolationSettings Result;
+    Result.bEnabled = T < 0.5f ? A.bEnabled : B.bEnabled;
+    Result.Strength = FMath::Lerp(A.Strength, B.Strength, T);
+    Result.Influence = FMath::Lerp(A.Influence, B.Influence, T);
+    Result.Mode = T < 0.5f ? A.Mode : B.Mode;
+    return Result;
 }
 
 static float CrownOffset(const FRallyCrownSettings& Crown, float LateralNormalized, float LateralDistance)
@@ -86,6 +98,8 @@ ARallyCourseActor::ARallyCourseActor()
     RoadMesh->SetupAttachment(Root);
     LaneMesh = CreateDefaultSubobject<UProceduralMeshComponent>(TEXT("LaneMesh"));
     LaneMesh->SetupAttachment(Root);
+    AccessoryMesh = CreateDefaultSubobject<UProceduralMeshComponent>(TEXT("AccessoryMesh"));
+    AccessoryMesh->SetupAttachment(Root);
 }
 
 void ARallyCourseActor::RebuildCourse()
@@ -95,6 +109,7 @@ void ARallyCourseActor::RebuildCourse()
     RebuildSplineFromNodes();
     RebuildRoadOnly();
     RebuildLanesOnly();
+    RebuildAccessoriesOnly();
 }
 
 void ARallyCourseActor::RebuildRoadOnly()
@@ -107,6 +122,12 @@ void ARallyCourseActor::RebuildLanesOnly()
 {
     RebuildSplineFromNodes();
     BuildLaneMesh();
+}
+
+void ARallyCourseActor::RebuildAccessoriesOnly()
+{
+    RebuildSplineFromNodes();
+    BuildAccessoryMesh();
 }
 
 void ARallyCourseActor::UpdateAutoTangents()
@@ -223,11 +244,11 @@ FRallyRoadSettings ARallyCourseActor::EvaluateSettings(const FRallyCourseSegment
     if (!After || Before == After) return Before->Settings;
 
     const float T = FMath::Clamp((Alpha - Before->Alpha) / FMath::Max(KINDA_SMALL_NUMBER, After->Alpha - Before->Alpha), 0.0f, 1.0f);
-    const FRallyInterpolationSettings& WidthInterp = Before->Settings.WidthInterpolation;
-    const FRallyInterpolationSettings& FrictionInterp = Before->Settings.FrictionInterpolation;
-    const FRallyInterpolationSettings& RoughnessInterp = Before->Settings.RoughnessInterpolation;
-    const FRallyInterpolationSettings& BankInterp = Before->Settings.BankInterpolation;
-    const FRallyInterpolationSettings& CrownInterp = Before->Settings.CrownInterpolation;
+    const FRallyInterpolationSettings WidthInterp = RallyCoursePrivate::BlendInterpolationSettings(Before->Settings.WidthInterpolation, After->Settings.WidthInterpolation, T);
+    const FRallyInterpolationSettings FrictionInterp = RallyCoursePrivate::BlendInterpolationSettings(Before->Settings.FrictionInterpolation, After->Settings.FrictionInterpolation, T);
+    const FRallyInterpolationSettings RoughnessInterp = RallyCoursePrivate::BlendInterpolationSettings(Before->Settings.RoughnessInterpolation, After->Settings.RoughnessInterpolation, T);
+    const FRallyInterpolationSettings BankInterp = RallyCoursePrivate::BlendInterpolationSettings(Before->Settings.BankInterpolation, After->Settings.BankInterpolation, T);
+    const FRallyInterpolationSettings CrownInterp = RallyCoursePrivate::BlendInterpolationSettings(Before->Settings.CrownInterpolation, After->Settings.CrownInterpolation, T);
     Result.Width = RallyCoursePrivate::InterpolateValue(Before->Settings.Width, After->Settings.Width, T, WidthInterp);
     Result.Friction = RallyCoursePrivate::InterpolateValue(Before->Settings.Friction, After->Settings.Friction, T, FrictionInterp);
     Result.Roughness = RallyCoursePrivate::InterpolateValue(Before->Settings.Roughness, After->Settings.Roughness, T, RoughnessInterp);
@@ -269,6 +290,27 @@ FRallyLaneSettings ARallyCourseActor::EvaluateLaneSettings(const FRallyCourseSeg
     return Result;
 }
 
+float ARallyCourseActor::EvaluateLaneCount(const FRallyCourseSegment& Segment, float Alpha) const
+{
+    const float BaseCount = static_cast<float>(FMath::Max(1, Segment.LaneSettings.LaneCount));
+    if (!CourseData) return BaseCount;
+
+    const FRallyCoursePoint* Before = nullptr;
+    const FRallyCoursePoint* After = nullptr;
+    for (const FRallyCoursePoint& Point : CourseData->Points)
+    {
+        if (Point.SegmentId != Segment.Id) continue;
+        if (Point.Alpha <= Alpha && (!Before || Point.Alpha > Before->Alpha)) Before = &Point;
+        if (Point.Alpha >= Alpha && (!After || Point.Alpha < After->Alpha)) After = &Point;
+    }
+    if (!Before && !After) return BaseCount;
+    if (!Before) return static_cast<float>(FMath::Max(1, After->LaneSettings.LaneCount));
+    if (!After || Before == After) return static_cast<float>(FMath::Max(1, Before->LaneSettings.LaneCount));
+
+    const float T = FMath::Clamp((Alpha - Before->Alpha) / FMath::Max(KINDA_SMALL_NUMBER, After->Alpha - Before->Alpha), 0.0f, 1.0f);
+    return FMath::Lerp(static_cast<float>(FMath::Max(1, Before->LaneSettings.LaneCount)), static_cast<float>(FMath::Max(1, After->LaneSettings.LaneCount)), T);
+}
+
 bool ARallyCourseActor::GetSegmentFrame(const FRallyCourseSegment& Segment, float Alpha, FVector& OutLocation, FVector& OutForward, FVector& OutRight) const
 {
     if (!CourseData) return false;
@@ -285,6 +327,28 @@ bool ARallyCourseActor::GetSegmentFrame(const FRallyCourseSegment& Segment, floa
     return !OutRight.IsNearlyZero();
 }
 
+float ARallyCourseActor::EstimateSegmentDistance(const FRallyCourseSegment& Segment, float Alpha) const
+{
+    const float EndAlpha = FMath::Clamp(Alpha, 0.0f, 1.0f);
+    if (EndAlpha <= KINDA_SMALL_NUMBER) return 0.0f;
+
+    constexpr int32 DistanceSamples = 32;
+    FVector Previous, Forward, Right;
+    if (!GetSegmentFrame(Segment, 0.0f, Previous, Forward, Right)) return 0.0f;
+    float Distance = 0.0f;
+    for (int32 Index = 1; Index <= DistanceSamples; ++Index)
+    {
+        const float CurrentAlpha = EndAlpha * static_cast<float>(Index) / DistanceSamples;
+        FVector Current;
+        if (GetSegmentFrame(Segment, CurrentAlpha, Current, Forward, Right))
+        {
+            Distance += FVector::Distance(Previous, Current);
+            Previous = Current;
+        }
+    }
+    return Distance;
+}
+
 void ARallyCourseActor::BuildRoadMesh()
 {
     RoadMesh->ClearAllMeshSections();
@@ -296,11 +360,12 @@ void ARallyCourseActor::BuildRoadMesh()
     TArray<int32> Indices;
     TArray<FVector> Normals;
     TArray<FVector2D> UV0;
-    int32 SegmentIndex = 0;
+    float DistanceBeforeSegment = 0.0f;
 
     for (const FRallyCourseSegment& Segment : CourseData->Segments)
     {
         const int32 StartVertex = Vertices.Num();
+        const float SegmentLength = EstimateSegmentDistance(Segment, 1.0f);
         for (int32 i = 0; i <= Samples; ++i)
         {
             const float A = static_cast<float>(i) / Samples;
@@ -317,7 +382,7 @@ void ARallyCourseActor::BuildRoadMesh()
                 const float LateralNormalized = static_cast<float>(CrossIndex) / CrossSectionSamples * 2.0f - 1.0f;
                 const float LateralDistance = LateralNormalized * HalfWidth;
                 const float Crown = RallyCoursePrivate::CrownOffset(Settings.Crown, LateralNormalized, LateralDistance);
-                const float NoiseInput = static_cast<float>(SegmentIndex) * 37.0f + A * 17.0f + LateralNormalized * 3.0f;
+                const float NoiseInput = (DistanceBeforeSegment + EstimateSegmentDistance(Segment, A)) * 0.02f + LateralNormalized * 3.0f;
                 const float Roughness = FMath::PerlinNoise1D(NoiseInput) * Settings.Roughness * 10.0f;
                 const FVector WorldVertex = Location + BankedRight * LateralDistance + SurfaceUp * (Crown + Roughness);
                 Vertices.Add(RallyCoursePrivate::ToLocalPosition(RoadMesh, WorldVertex));
@@ -335,11 +400,11 @@ void ARallyCourseActor::BuildRoadMesh()
                     const int32 V1 = PreviousRow + CrossIndex + 1;
                     const int32 V2 = CurrentRow + CrossIndex;
                     const int32 V3 = CurrentRow + CrossIndex + 1;
-                    Indices.Append({ V0, V1, V2, V1, V3, V2 });
+                    Indices.Append({ V0, V2, V1, V1, V2, V3 });
                 }
             }
         }
-        ++SegmentIndex;
+        DistanceBeforeSegment += SegmentLength;
     }
     if (Vertices.Num() > 0) RoadMesh->CreateMeshSection(0, Vertices, Indices, Normals, UV0, {}, {}, true);
 }
@@ -377,8 +442,8 @@ void ARallyCourseActor::BuildLaneMesh()
                 {
                     const float A = static_cast<float>(i) / Samples;
                     const FRallyLaneSettings LaneSettings = EvaluateLaneSettings(Segment, A);
-                    const int32 LaneCount = FMath::Clamp(LaneSettings.LaneCount, 1, MaxLaneLines + 1);
-                    const int32 LineCount = LaneCount > 1 ? LaneCount - 1 : 1;
+                    const float LaneCount = FMath::Clamp(EvaluateLaneCount(Segment, A), 1.0f, static_cast<float>(MaxLaneLines + 1));
+                    const int32 LineCount = FMath::Max(1, FMath::CeilToInt(LaneCount) - 1);
                     if (LineIndex >= LineCount) break;
                     if (DoublePass == 1 && LaneSettings.Type != ERallyLaneType::Double) break;
 
@@ -386,7 +451,7 @@ void ARallyCourseActor::BuildLaneMesh()
                     if (!GetSegmentFrame(Segment, A, Location, Forward, Right)) continue;
                     const FRallyRoadSettings RoadSettings = EvaluateSettings(Segment, A);
                     const float HalfRoadWidth = RoadSettings.Width * 0.5f;
-                    const float LineNormalized = LaneCount > 1
+                    const float LineNormalized = LaneCount > 1.0f
                         ? (-1.0f + 2.0f * static_cast<float>(LineIndex + 1) / LaneCount)
                         : 0.0f;
                     const float DoubleOffset = LaneSettings.Type == ERallyLaneType::Double
@@ -401,7 +466,7 @@ void ARallyCourseActor::BuildLaneMesh()
                     const float HalfLineWidth = LaneSettings.Width * 0.5f;
                     const bool bDashed = LaneSettings.Type == ERallyLaneType::Dashed;
                     const float PatternLength = FMath::Max(1.0f, LaneSettings.DashLength + LaneSettings.DashGap);
-                    const float Distance = DistanceBeforeSegment + A * SegmentLength;
+                    const float Distance = DistanceBeforeSegment + EstimateSegmentDistance(Segment, A);
                     const bool bPatternActive = !bDashed || FMath::Fmod(FMath::Max(0.0f, Distance), PatternLength) < LaneSettings.DashLength;
                     const FVector Left = Center - BankedRight * HalfLineWidth;
                     const FVector RightVertex = Center + BankedRight * HalfLineWidth;
@@ -413,7 +478,7 @@ void ARallyCourseActor::BuildLaneMesh()
                     bHasAnySample = true;
                     if (bPatternActive && bPreviousActive && PreviousVertex != INDEX_NONE)
                     {
-                        Indices.Append({ PreviousVertex, PreviousVertex + 1, CurrentVertex, PreviousVertex + 1, CurrentVertex + 1, CurrentVertex });
+                        Indices.Append({ PreviousVertex, CurrentVertex, PreviousVertex + 1, PreviousVertex + 1, CurrentVertex, CurrentVertex + 1 });
                     }
                     PreviousVertex = CurrentVertex;
                     bPreviousActive = bPatternActive;
@@ -428,6 +493,90 @@ void ARallyCourseActor::BuildLaneMesh()
             }
         }
         DistanceBeforeSegment += SegmentLength;
+    }
+}
+
+void ARallyCourseActor::BuildAccessoryMesh()
+{
+    AccessoryMesh->ClearAllMeshSections();
+    if (!CourseData) return;
+
+    const int32 Samples = FMath::Max(1, SamplesPerSegment);
+    int32 SectionIndex = 0;
+    for (const FRallyCourseSegment& Segment : CourseData->Segments)
+    {
+        for (const FRallyAccessorySettings& Accessory : Segment.Accessories)
+        {
+            if (!Accessory.bEnabled || !Accessory.ImportedProfile || Accessory.EndAlpha <= Accessory.StartAlpha) continue;
+            const FStaticMeshRenderData* RenderData = Accessory.ImportedProfile->GetRenderData();
+            if (!RenderData || RenderData->LODResources.Num() == 0) continue;
+
+            const FStaticMeshLODResources& LOD = RenderData->LODResources[0];
+            const int32 ProfileVertexCount = LOD.VertexBuffers.PositionVertexBuffer.GetNumVertices();
+            if (ProfileVertexCount == 0 || LOD.IndexBuffer.GetNumIndices() < 3) continue;
+
+            TArray<FVector> Vertices;
+            TArray<int32> Indices;
+            TArray<FVector> Normals;
+            TArray<FVector2D> UV0;
+            const int32 SideSign = Accessory.Side < 0 ? -1 : 1;
+            const int32 AccessorySamples = FMath::Max(1, FMath::CeilToInt((Accessory.EndAlpha - Accessory.StartAlpha) * Samples));
+
+            auto ProfileVertexAt = [&](int32 VertexIndex, float Alpha) -> FVector
+            {
+                FVector Location, Forward, Right;
+                if (!GetSegmentFrame(Segment, Alpha, Location, Forward, Right)) return FVector::ZeroVector;
+                const FRallyRoadSettings RoadSettings = EvaluateSettings(Segment, Alpha);
+                const float BankRadians = FMath::DegreesToRadians(RoadSettings.BankAngle);
+                const FVector BankedRight = FQuat(Forward, BankRadians).RotateVector(Right).GetSafeNormal();
+                const FVector SurfaceUp = FVector::CrossProduct(Forward, BankedRight).GetSafeNormal();
+                const FVector Profile = LOD.VertexBuffers.PositionVertexBuffer.VertexPosition(VertexIndex);
+                const float HalfRoadWidth = RoadSettings.Width * 0.5f;
+                const float EdgeOffset = static_cast<float>(SideSign) * (HalfRoadWidth + Accessory.RoadEdgeOffset);
+                const FVector RoadEdge = Location + BankedRight * EdgeOffset;
+                return RoadEdge
+                    + BankedRight * (static_cast<float>(SideSign) * Profile.Y * Accessory.Scale.X)
+                    + SurfaceUp * (Accessory.HeightOffset + Profile.Z * Accessory.Scale.Y);
+            };
+
+            auto AddExtrudedEdge = [&](int32 VertexA, int32 VertexB)
+            {
+                for (int32 SampleIndex = 0; SampleIndex < AccessorySamples; ++SampleIndex)
+                {
+                    const float Alpha0 = FMath::Lerp(Accessory.StartAlpha, Accessory.EndAlpha, static_cast<float>(SampleIndex) / AccessorySamples);
+                    const float Alpha1 = FMath::Lerp(Accessory.StartAlpha, Accessory.EndAlpha, static_cast<float>(SampleIndex + 1) / AccessorySamples);
+                    const int32 BaseVertex = Vertices.Num();
+                    const FVector P0 = ProfileVertexAt(VertexA, Alpha0);
+                    const FVector P1 = ProfileVertexAt(VertexB, Alpha0);
+                    const FVector P2 = ProfileVertexAt(VertexA, Alpha1);
+                    const FVector P3 = ProfileVertexAt(VertexB, Alpha1);
+                    Vertices.Append({ RallyCoursePrivate::ToLocalPosition(AccessoryMesh, P0), RallyCoursePrivate::ToLocalPosition(AccessoryMesh, P1), RallyCoursePrivate::ToLocalPosition(AccessoryMesh, P2), RallyCoursePrivate::ToLocalPosition(AccessoryMesh, P3) });
+                    FVector SurfaceNormal = FVector::CrossProduct(P2 - P0, P1 - P0).GetSafeNormal();
+                    if (SurfaceNormal.IsNearlyZero()) SurfaceNormal = FVector::UpVector;
+                    const FVector LocalNormal = RallyCoursePrivate::ToLocalNormal(AccessoryMesh, SurfaceNormal);
+                    Normals.Append({ LocalNormal, LocalNormal, LocalNormal, LocalNormal });
+                    UV0.Append({ FVector2D(Alpha0, 0.0f), FVector2D(Alpha0, 1.0f), FVector2D(Alpha1, 0.0f), FVector2D(Alpha1, 1.0f) });
+                    Indices.Append({ BaseVertex, BaseVertex + 2, BaseVertex + 1, BaseVertex + 1, BaseVertex + 2, BaseVertex + 3 });
+                }
+            };
+
+            for (int32 TriangleIndex = 0; TriangleIndex + 2 < LOD.IndexBuffer.GetNumIndices(); TriangleIndex += 3)
+            {
+                const int32 A = static_cast<int32>(LOD.IndexBuffer.GetIndex(TriangleIndex));
+                const int32 B = static_cast<int32>(LOD.IndexBuffer.GetIndex(TriangleIndex + 1));
+                const int32 C = static_cast<int32>(LOD.IndexBuffer.GetIndex(TriangleIndex + 2));
+                AddExtrudedEdge(A, B);
+                AddExtrudedEdge(B, C);
+                AddExtrudedEdge(C, A);
+            }
+
+            if (Vertices.Num() > 0)
+            {
+                AccessoryMesh->CreateMeshSection(SectionIndex, Vertices, Indices, Normals, UV0, {}, {}, true);
+                AccessoryMesh->SetMaterial(SectionIndex, Accessory.Material);
+                ++SectionIndex;
+            }
+        }
     }
 }
 
