@@ -6,9 +6,82 @@
 
 void URallyCourseData::EnsureValidIds()
 {
+    bool bNeedsRepair = false;
+    TSet<FGuid> ExistingNodeIds;
+    for (const FRallyCourseNode& Node : Nodes)
+    {
+        if (!Node.Id.IsValid() || ExistingNodeIds.Contains(Node.Id)) bNeedsRepair = true;
+        ExistingNodeIds.Add(Node.Id);
+    }
+    TSet<FGuid> ExistingSegmentIds;
+    for (const FRallyCourseSegment& Segment : Segments)
+    {
+        if (!Segment.Id.IsValid() || ExistingSegmentIds.Contains(Segment.Id) ||
+            !ExistingNodeIds.Contains(Segment.StartNodeId) || !ExistingNodeIds.Contains(Segment.EndNodeId)) bNeedsRepair = true;
+        ExistingSegmentIds.Add(Segment.Id);
+    }
+    const FGuid ExpectedStartSegmentId = Segments.Num() > 0 ? Segments[0].Id : FGuid();
+    if ((!TraversalStartSegmentId.IsValid() || !ExistingSegmentIds.Contains(TraversalStartSegmentId)) && TraversalStartSegmentId != ExpectedStartSegmentId) bNeedsRepair = true;
+    TSet<FGuid> ExistingPointIds;
+    for (const FRallyCoursePoint& Point : Points)
+    {
+        if (!Point.Id.IsValid() || ExistingPointIds.Contains(Point.Id) || !ExistingSegmentIds.Contains(Point.SegmentId)) bNeedsRepair = true;
+        ExistingPointIds.Add(Point.Id);
+    }
+    TArray<FGuid> ExpectedTraversal;
+    TSet<FGuid> TraversalIds;
+    for (const FGuid& SegmentId : TraversalSegmentOrder)
+    {
+        if (ExistingSegmentIds.Contains(SegmentId) && !TraversalIds.Contains(SegmentId))
+        {
+            TraversalIds.Add(SegmentId);
+            ExpectedTraversal.Add(SegmentId);
+        }
+    }
+    if (TraversalSegmentOrder != ExpectedTraversal) bNeedsRepair = true;
+    for (const FRallyCourseSegment& Segment : Segments)
+    {
+        TArray<FGuid> ExpectedPointIds;
+        TSet<FGuid> SegmentPointIds;
+        for (const FGuid& PointId : Segment.PointIds)
+        {
+            if (SegmentPointIds.Contains(PointId))
+            {
+                bNeedsRepair = true;
+                continue;
+            }
+            const FRallyCoursePoint* Point = Points.FindByPredicate([&Segment, &PointId](const FRallyCoursePoint& Candidate)
+            {
+                return Candidate.Id == PointId && Candidate.SegmentId == Segment.Id;
+            });
+            if (Point)
+            {
+                SegmentPointIds.Add(PointId);
+                ExpectedPointIds.Add(PointId);
+            }
+            else
+            {
+                bNeedsRepair = true;
+            }
+        }
+        for (const FRallyCoursePoint& Point : Points)
+        {
+            if (Point.SegmentId == Segment.Id && !SegmentPointIds.Contains(Point.Id))
+            {
+                ExpectedPointIds.Add(Point.Id);
+                SegmentPointIds.Add(Point.Id);
+                bNeedsRepair = true;
+            }
+        }
+        if (Segment.PointIds != ExpectedPointIds) bNeedsRepair = true;
+    }
 #if WITH_EDITOR
-    FScopedTransaction Transaction(NSLOCTEXT("RallyCourse", "RepairCourseData", "Repair Rally Course Data"));
-    Modify();
+    TUniquePtr<FScopedTransaction> Transaction;
+    if (bNeedsRepair)
+    {
+        Transaction = MakeUnique<FScopedTransaction>(NSLOCTEXT("RallyCourse", "RepairCourseData", "Repair Rally Course Data"));
+        Modify();
+    }
 #endif
     bool bChanged = false;
     TSet<FGuid> NodeIds;

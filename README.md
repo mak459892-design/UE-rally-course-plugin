@@ -106,7 +106,7 @@ Segmentは開始Nodeから終了Nodeまでの道路区間です。Segmentの接�
 
 ### Point
 
-PointはSegment上の設定点です。Pointの設定はSegmentの弧長方向に補間されます。
+PointはSegment上の設定点です。Pointの設定はSegmentのCubic曲線パラメータ（Alpha）で補間されます。Alphaは曲線の実距離そのものではないため、曲率が大きい区間ではAlphaの等間隔と弧長の等間隔は一致しません。
 
 - 最初のPointより前は、BaseSettingsから最初のPointへ補間
 - Point間はPointの補間方式に従って補間
@@ -124,10 +124,10 @@ PointはSegment上の設定点です。Pointの設定はSegmentの弧長方向�
 
 摩擦は次の2系統で扱います。
 
-- SegmentのPhysical Materialが区間全体で統一されている場合、そのアセットをCollisionへ適用
-- Point間でPhysical Materialが混在する場合、区間の数値Frictionから生成Physical Materialを作成
+- Pointの境界ごとにCollision Meshを分割し、区間中央のPhysical MaterialまたはFrictionを適用
+- Point間の摩擦は、分割したCollision区間ごとのPhysical Materialとして物理へ反映
 
-`GetFrictionAtSegmentAlpha`を使うと、Segmentと弧長位置から補間済み摩擦値を取得できます。
+`GetFrictionAtSegmentAlpha`を使うと、Segmentと弧長位置から補間済み摩擦値を取得できます。Unreal EngineのPhysical MaterialはCollision Component単位で適用されるため、Point境界間を分割して区間ごとの変化を反映します。さらに細かく変化させる場合はPointを追加してください。
 
 ## 車線マーキング
 
@@ -238,7 +238,7 @@ Landscape変更前にLevelとLandscapeアセットを保存し、外部バック
 1. `EnvironmentPCGGraphAssetPath`へ作成先を指定します。
 2. **Create Environment PCG Graph Asset**を実行します。
 3. 作成された`EnvironmentPCGGraph`を確認します。
-4. PCG GraphへLandscape入力、Surface Sampler、植生、岩、小物の生成ノードを追加します。
+4. 作成されるGraphは空のアセットです。PCG GraphへLandscape入力、Surface Sampler、植生、岩、小物の生成ノードを追加します。
 5. `bEnableEnvironmentGeneration`を有効にします。
 6. **Rebuild Environment**または**Rebuild Course**を実行します。
 
@@ -246,7 +246,7 @@ Landscape変更前にLevelとLandscapeアセットを保存し、外部バック
 
 ### World Partition運用
 
-World Partition Level側でData LayerとHLOD Layerを作成します。`EnvironmentDataLayerLabel`と`EnvironmentHLODLayerLabel`はレイヤー名を管理するための設定値です。Data Layerアセットそのものの割り当てはWorld SettingsとData Layersウィンドウで行います。
+World Partition Level側でData LayerとHLOD Layerを作成します。`EnvironmentDataLayerLabel`と`EnvironmentHLODLayerLabel`はプロジェクト側のレイヤー名を記録する設定値です。現状のプラグインは、この2つの名前からData LayerアセットやHLOD Layerを自動検索してActorへ割り当てません。Data Layerアセットの割り当てはWorld SettingsとData Layersウィンドウで行ってください。自動割り当てはUE5.9実機のAPI差異を確認した後に追加する拡張項目です。
 
 PCG Graph側では、道路を避ける距離条件やマスクを設定してください。PCGグラフの生成結果、ストリーミング、HLODの動作はプロジェクトのWorld Partition設定に依存します。
 
@@ -266,9 +266,9 @@ PCG Graph側では、道路を避ける距離条件やマスクを設定して�
 
 Editor viewportでは、Nodeを黄色、Pointをシアンのハンドルとして表示します。ハンドルをクリックして選択し、移動Widgetでドラッグします。
 
-Node移動ではNode位置を変更します。Point移動ではSegment上の開始Nodeと終了Nodeを結ぶ方向へ移動量を投影し、PointのAlphaを更新します。移動開始時に専用のEditor transactionを作成し、ActorとData AssetをModifyします。
+Node移動ではNode位置を変更します。Point移動では現在のCubic曲線の接線へ移動量を投影し、PointのAlphaを更新します。曲線の終端では後退差分を使います。移動が実際に始まった時点で専用のEditor transactionを作成し、ActorとData AssetをModifyします。
 
-1回のドラッグを1回のUndo単位として扱います。Undo／Redo後はコースを再生成し、Data AssetをDirtyとして保存対象にします。
+1回のドラッグを1回のUndo単位として扱います。選択だけではUndo履歴を作成しません。Undo／Redo後はコースを再生成し、Data AssetをDirtyとして保存対象にします。
 
 ## 検証状況と既知の制限
 

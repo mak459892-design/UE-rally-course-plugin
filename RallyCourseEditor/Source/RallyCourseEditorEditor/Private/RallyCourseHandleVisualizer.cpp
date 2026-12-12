@@ -37,11 +37,8 @@ public:
         }
         for (const FRallyCoursePoint& Point : Actor->CourseData->Points)
         {
-            const FRallyCourseSegment* Segment = Actor->CourseData->Segments.FindByPredicate([&Point](const FRallyCourseSegment& Candidate) { return Candidate.Id == Point.SegmentId; });
-            const FRallyCourseNode* Start = Segment ? Actor->CourseData->FindNode(Segment->StartNodeId) : nullptr;
-            const FRallyCourseNode* End = Segment ? Actor->CourseData->FindNode(Segment->EndNodeId) : nullptr;
-            if (!Start || !End) continue;
-            const FVector Location = FMath::Lerp(Start->Location, End->Location, FMath::Clamp(Point.Alpha, 0.0f, 1.0f));
+            FVector Location, Forward, Right;
+            if (!Actor->GetEditorSegmentFrame(Point.SegmentId, Point.Alpha, Location, Forward, Right)) continue;
             PDI->SetHitProxy(new HRallyCourseHandleProxy(HandleComponent, INDEX_NONE, Point.Id));
             PDI->DrawPoint(Location, FLinearColor::Cyan, 10.0f, SDPG_Foreground);
             PDI->SetHitProxy(nullptr);
@@ -58,9 +55,6 @@ public:
         SelectedActor = Actor;
         SelectedNodeIndex = Proxy->NodeIndex;
         SelectedPointId = Proxy->PointId;
-        Transaction = MakeUnique<FScopedTransaction>(NSLOCTEXT("RallyCourse", "MoveCourseHandle", "Move Rally Course Node or Point"));
-        Actor->Modify();
-        Actor->CourseData->Modify();
         return true;
     }
 
@@ -73,17 +67,19 @@ public:
             return true;
         }
         const FRallyCoursePoint* Point = SelectedActor->CourseData->FindPoint(SelectedPointId);
-        const FRallyCourseSegment* Segment = Point ? SelectedActor->CourseData->FindSegment(Point->SegmentId) : nullptr;
-        const FRallyCourseNode* Start = Segment ? SelectedActor->CourseData->FindNode(Segment->StartNodeId) : nullptr;
-        const FRallyCourseNode* End = Segment ? SelectedActor->CourseData->FindNode(Segment->EndNodeId) : nullptr;
-        if (!Point || !Start || !End) return false;
-        OutLocation = FMath::Lerp(Start->Location, End->Location, FMath::Clamp(Point->Alpha, 0.0f, 1.0f));
-        return true;
+        FVector Forward, Right;
+        return Point && SelectedActor->GetEditorSegmentFrame(Point->SegmentId, Point->Alpha, OutLocation, Forward, Right);
     }
 
     virtual bool HandleInputDelta(FEditorViewportClient*, FViewport*, FVector& DeltaTranslate, FRotator&, FVector&) override
     {
         if (!SelectedActor.IsValid() || !SelectedActor->CourseData || DeltaTranslate.IsNearlyZero()) return false;
+        if (!Transaction)
+        {
+            Transaction = MakeUnique<FScopedTransaction>(NSLOCTEXT("RallyCourse", "MoveCourseHandle", "Move Rally Course Node or Point"));
+            SelectedActor->Modify();
+            SelectedActor->CourseData->Modify();
+        }
         if (SelectedNodeIndex != INDEX_NONE && SelectedActor->CourseData->Nodes.IsValidIndex(SelectedNodeIndex))
         {
             SelectedActor->CourseData->Nodes[SelectedNodeIndex].Location += DeltaTranslate;
@@ -92,13 +88,20 @@ public:
         {
             FRallyCoursePoint* Point = SelectedActor->CourseData->FindPoint(SelectedPointId);
             FRallyCourseSegment* Segment = Point ? SelectedActor->CourseData->FindSegment(Point->SegmentId) : nullptr;
-            const FRallyCourseNode* Start = Segment ? SelectedActor->CourseData->FindNode(Segment->StartNodeId) : nullptr;
-            const FRallyCourseNode* End = Segment ? SelectedActor->CourseData->FindNode(Segment->EndNodeId) : nullptr;
-            if (!Point || !Start || !End) return false;
-            const FVector SegmentVector = End->Location - Start->Location;
-            const float SegmentLengthSquared = SegmentVector.SizeSquared();
-            if (SegmentLengthSquared <= KINDA_SMALL_NUMBER) return false;
-            Point->Alpha = FMath::Clamp(Point->Alpha + FVector::DotProduct(DeltaTranslate, SegmentVector) / SegmentLengthSquared, 0.0f, 1.0f);
+            if (!Point || !Segment) return false;
+            FVector CurrentLocation, CurrentForward, CurrentRight;
+            if (!SelectedActor->GetEditorSegmentFrame(Point->SegmentId, Point->Alpha, CurrentLocation, CurrentForward, CurrentRight)) return false;
+            const float AlphaStep = 0.001f;
+            const float CurrentAlpha = FMath::Clamp(Point->Alpha, 0.0f, 1.0f);
+            const float ProbeAlpha = CurrentAlpha < 0.5f
+                ? FMath::Min(CurrentAlpha + AlphaStep, 1.0f)
+                : FMath::Max(CurrentAlpha - AlphaStep, 0.0f);
+            FVector ProbeLocation, ProbeForward, ProbeRight;
+            if (FMath::IsNearlyEqual(ProbeAlpha, CurrentAlpha) || !SelectedActor->GetEditorSegmentFrame(Point->SegmentId, ProbeAlpha, ProbeLocation, ProbeForward, ProbeRight)) return false;
+            const FVector CurveDerivative = (ProbeLocation - CurrentLocation) / (ProbeAlpha - CurrentAlpha);
+            const float DerivativeLengthSquared = CurveDerivative.SizeSquared();
+            if (DerivativeLengthSquared <= KINDA_SMALL_NUMBER) return false;
+            Point->Alpha = FMath::Clamp(Point->Alpha + FVector::DotProduct(DeltaTranslate, CurveDerivative) / DerivativeLengthSquared, 0.0f, 1.0f);
         }
         SelectedActor->CourseData->MarkPackageDirty();
         SelectedActor->MarkPackageDirty();

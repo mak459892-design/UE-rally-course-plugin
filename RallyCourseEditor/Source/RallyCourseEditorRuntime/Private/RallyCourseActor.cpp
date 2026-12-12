@@ -1392,6 +1392,16 @@ float ARallyCourseActor::GetFrictionAtSegmentAlpha(const FGuid& SegmentId, float
     return Segment ? EvaluateSettings(*Segment, FMath::Clamp(Alpha, 0.0f, 1.0f)).Friction : 0.8f;
 }
 
+bool ARallyCourseActor::GetEditorSegmentFrame(const FGuid& SegmentId, float Alpha, FVector& OutLocation, FVector& OutForward, FVector& OutRight) const
+{
+    if (!CourseData) return false;
+    const FRallyCourseSegment* Segment = CourseData->Segments.FindByPredicate([&SegmentId](const FRallyCourseSegment& Candidate)
+    {
+        return Candidate.Id == SegmentId;
+    });
+    return Segment && GetSegmentFrame(*Segment, FMath::Clamp(Alpha, 0.0f, 1.0f), OutLocation, OutForward, OutRight);
+}
+
 void ARallyCourseActor::BuildRoadMesh()
 {
     RoadMesh->ClearAllMeshSections();
@@ -1774,140 +1784,114 @@ void ARallyCourseActor::BuildSegmentCollisionMeshes()
     const int32 Samples = FMath::Max(1, SamplesPerSegment);
     const TArray<int32> OrderedSegments = GetOrderedSegmentIndices();
     float DistanceBeforeSegment = 0.0f;
+    auto CountIncidentSegments = [this](const FGuid& NodeId)
+    {
+        int32 Count = 0;
+        if (!CourseData) return Count;
+        for (const FRallyCourseSegment& Candidate : CourseData->Segments)
+        {
+            if (Candidate.StartNodeId == NodeId || Candidate.EndNodeId == NodeId) ++Count;
+        }
+        return Count;
+    };
+
     for (const int32 OrderedIndex : OrderedSegments)
     {
         const FRallyCourseSegment& Segment = CourseData->Segments[OrderedIndex];
         const float SegmentLength = EstimateSegmentDistance(Segment, 1.0f);
-        bool bValidSegment = true;
-        for (int32 ValidationIndex = 0; ValidationIndex <= Samples; ++ValidationIndex)
-        {
-            FVector ValidationLocation, ValidationForward, ValidationRight;
-            if (!GetSegmentFrame(Segment, static_cast<float>(ValidationIndex) / Samples, ValidationLocation, ValidationForward, ValidationRight))
-            {
-                bValidSegment = false;
-                break;
-            }
-        }
-        if (!bValidSegment)
-        {
-            UE_LOG(LogTemp, Warning, TEXT("RallyCourse: skipped collision for segment with invalid frame."));
-            DistanceBeforeSegment += SegmentLength;
-            continue;
-        }
-        UProceduralMeshComponent* CollisionMesh = NewObject<UProceduralMeshComponent>(this);
-        CollisionMesh->SetupAttachment(Root);
-        CollisionMesh->RegisterComponent();
-        CollisionMesh->SetVisibility(false);
-        CollisionMesh->SetHiddenInGame(true);
-        CollisionMesh->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+        const FRallyCourseNode* StartNode = CourseData->FindNode(Segment.StartNodeId);
+        const FRallyCourseNode* EndNode = CourseData->FindNode(Segment.EndNodeId);
+        const bool bTrimStart = bTrimRoadEdgesAtJunctions && StartNode && CountIncidentSegments(StartNode->Id) >= 3;
+        const bool bTrimEnd = bTrimRoadEdgesAtJunctions && EndNode && CountIncidentSegments(EndNode->Id) >= 3;
+        const float TrimStartAlpha = bTrimStart ? FMath::Clamp(JunctionRoadTrimDistance / FMath::Max(1.0f, SegmentLength), 0.0f, 0.45f) : 0.0f;
+        const float TrimEndAlpha = bTrimEnd ? FMath::Clamp(JunctionRoadTrimDistance / FMath::Max(1.0f, SegmentLength), 0.0f, 0.45f) : 0.0f;
 
-        TArray<FVector> Vertices;
-        TArray<int32> Indices;
-        TArray<FVector> Normals;
-        TArray<FVector2D> UV0;
-        for (int32 i = 0; i <= Samples; ++i)
+        TArray<float> Boundaries = { TrimStartAlpha, 1.0f - TrimEndAlpha };
+        for (const FRallyCoursePoint& Point : CourseData->Points)
         {
-            const float A = static_cast<float>(i) / Samples;
-            FVector Location, Forward, Right;
-            if (!GetSegmentFrame(Segment, A, Location, Forward, Right)) continue;
-            const FRallyRoadSettings Settings = EvaluateSettings(Segment, A);
-            const float HalfWidth = Settings.Width * 0.5f;
-            const float BankRadians = FMath::DegreesToRadians(Settings.BankAngle);
-            const FVector BankedRight = FQuat(Forward, BankRadians).RotateVector(Right).GetSafeNormal();
-            const FVector SurfaceUp = FVector::CrossProduct(Forward, BankedRight).GetSafeNormal();
-            for (int32 CrossIndex = 0; CrossIndex <= CrossSectionSamples; ++CrossIndex)
+            if (Point.SegmentId == Segment.Id) Boundaries.Add(FMath::Clamp(Point.Alpha, TrimStartAlpha, 1.0f - TrimEndAlpha));
+        }
+        Boundaries.Sort();
+        for (int32 BoundaryIndex = Boundaries.Num() - 1; BoundaryIndex > 0; --BoundaryIndex)
+        {
+            if (FMath::IsNearlyEqual(Boundaries[BoundaryIndex], Boundaries[BoundaryIndex - 1])) Boundaries.RemoveAt(BoundaryIndex);
+        }
+
+        for (int32 IntervalIndex = 0; IntervalIndex + 1 < Boundaries.Num(); ++IntervalIndex)
+        {
+            const float StartAlpha = Boundaries[IntervalIndex];
+            const float EndAlpha = Boundaries[IntervalIndex + 1];
+            if (EndAlpha - StartAlpha <= KINDA_SMALL_NUMBER) continue;
+            const int32 IntervalSamples = FMath::Max(1, FMath::CeilToInt(Samples * (EndAlpha - StartAlpha)));
+            UProceduralMeshComponent* CollisionMesh = NewObject<UProceduralMeshComponent>(this);
+            if (!CollisionMesh) continue;
+            CollisionMesh->SetupAttachment(Root);
+            CollisionMesh->RegisterComponent();
+            CollisionMesh->SetVisibility(false);
+            CollisionMesh->SetHiddenInGame(true);
+            CollisionMesh->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+
+            TArray<FVector> Vertices;
+            TArray<int32> Indices;
+            TArray<FVector> Normals;
+            TArray<FVector2D> UV0;
+            bool bValidInterval = true;
+            for (int32 i = 0; i <= IntervalSamples; ++i)
             {
-                const float LateralNormalized = static_cast<float>(CrossIndex) / CrossSectionSamples * 2.0f - 1.0f;
-                const float LateralDistance = LateralNormalized * HalfWidth;
-                const float Crown = RallyCoursePrivate::CrownOffset(Settings.Crown, LateralNormalized, LateralDistance);
-                const float Roughness = FMath::PerlinNoise1D((DistanceBeforeSegment + EstimateSegmentDistance(Segment, A)) * 0.02f + LateralNormalized * 3.0f) * Settings.Roughness * 10.0f;
-                const FVector WorldVertex = Location + BankedRight * LateralDistance + SurfaceUp * (Crown + Roughness);
-                Vertices.Add(RallyCoursePrivate::ToLocalPosition(CollisionMesh, WorldVertex));
-                Normals.Add(RallyCoursePrivate::ToLocalNormal(CollisionMesh, SurfaceUp));
-                UV0.Add(FVector2D(A, static_cast<float>(CrossIndex) / CrossSectionSamples));
-            }
-            if (i > 0)
-            {
-                const int32 PreviousRow = (i - 1) * (CrossSectionSamples + 1);
-                const int32 CurrentRow = i * (CrossSectionSamples + 1);
-                for (int32 CrossIndex = 0; CrossIndex < CrossSectionSamples; ++CrossIndex)
+                const float A = FMath::Lerp(StartAlpha, EndAlpha, static_cast<float>(i) / IntervalSamples);
+                FVector Location, Forward, Right;
+                if (!GetSegmentFrame(Segment, A, Location, Forward, Right))
                 {
-                    const int32 V0 = PreviousRow + CrossIndex;
-                    const int32 V1 = PreviousRow + CrossIndex + 1;
-                    const int32 V2 = CurrentRow + CrossIndex;
-                    const int32 V3 = CurrentRow + CrossIndex + 1;
-                    Indices.Append({ V0, V2, V1, V1, V2, V3 });
+                    bValidInterval = false;
+                    break;
+                }
+                const FRallyRoadSettings Settings = EvaluateSettings(Segment, A);
+                const float HalfWidth = Settings.Width * 0.5f;
+                const float BankRadians = FMath::DegreesToRadians(Settings.BankAngle);
+                const FVector BankedRight = FQuat(Forward, BankRadians).RotateVector(Right).GetSafeNormal();
+                const FVector SurfaceUp = FVector::CrossProduct(Forward, BankedRight).GetSafeNormal();
+                for (int32 CrossIndex = 0; CrossIndex <= CrossSectionSamples; ++CrossIndex)
+                {
+                    const float LateralNormalized = static_cast<float>(CrossIndex) / CrossSectionSamples * 2.0f - 1.0f;
+                    const float LateralDistance = LateralNormalized * HalfWidth;
+                    const float Crown = RallyCoursePrivate::CrownOffset(Settings.Crown, LateralNormalized, LateralDistance);
+                    const float Roughness = FMath::PerlinNoise1D((DistanceBeforeSegment + EstimateSegmentDistance(Segment, A)) * 0.02f + LateralNormalized * 3.0f) * Settings.Roughness * 10.0f;
+                    const FVector WorldVertex = Location + BankedRight * LateralDistance + SurfaceUp * (Crown + Roughness);
+                    Vertices.Add(RallyCoursePrivate::ToLocalPosition(CollisionMesh, WorldVertex));
+                    Normals.Add(RallyCoursePrivate::ToLocalNormal(CollisionMesh, SurfaceUp));
+                    UV0.Add(FVector2D(A, static_cast<float>(CrossIndex) / CrossSectionSamples));
+                }
+                if (i > 0)
+                {
+                    const int32 PreviousRow = (i - 1) * (CrossSectionSamples + 1);
+                    const int32 CurrentRow = i * (CrossSectionSamples + 1);
+                    for (int32 CrossIndex = 0; CrossIndex < CrossSectionSamples; ++CrossIndex)
+                    {
+                        const int32 V0 = PreviousRow + CrossIndex;
+                        const int32 V1 = PreviousRow + CrossIndex + 1;
+                        const int32 V2 = CurrentRow + CrossIndex;
+                        const int32 V3 = CurrentRow + CrossIndex + 1;
+                        Indices.Append({ V0, V2, V1, V1, V2, V3 });
+                    }
                 }
             }
-        }
+            if (!bValidInterval || Vertices.Num() == 0)
+            {
+                CollisionMesh->DestroyComponent();
+                continue;
+            }
 
-        if (Vertices.Num() > 0)
-        {
             CollisionMesh->CreateMeshSection(0, Vertices, Indices, Normals, UV0, {}, {}, true);
-            float FrictionSum = 0.0f;
-            UPhysicalMaterial* AssignedPhysicalMaterial = nullptr;
-            bool bMixedPhysicalMaterials = false;
-            bool bSawPhysicalMaterial = false;
-            bool bSawUnspecifiedPhysicalMaterial = false;
-            TArray<float> MaterialProbeAlphas = { 0.0f, 1.0f };
-            if (CourseData)
+            const FRallyRoadSettings MidSettings = EvaluateSettings(Segment, (StartAlpha + EndAlpha) * 0.5f);
+            if (MidSettings.PhysicalMaterial)
             {
-                for (const FRallyCoursePoint& Point : CourseData->Points)
-                {
-                    if (Point.SegmentId == Segment.Id) MaterialProbeAlphas.Add(FMath::Clamp(Point.Alpha, 0.0f, 1.0f));
-                }
-            }
-            MaterialProbeAlphas.Sort();
-            for (int32 SampleIndex = 0; SampleIndex <= 4; ++SampleIndex)
-            {
-                const FRallyRoadSettings SampleSettings = EvaluateSettings(Segment, static_cast<float>(SampleIndex) / 4.0f);
-                FrictionSum += SampleSettings.Friction;
-                bSawPhysicalMaterial |= SampleSettings.PhysicalMaterial != nullptr;
-                bSawUnspecifiedPhysicalMaterial |= SampleSettings.PhysicalMaterial == nullptr;
-                if (!AssignedPhysicalMaterial && SampleSettings.PhysicalMaterial)
-                {
-                    AssignedPhysicalMaterial = SampleSettings.PhysicalMaterial;
-                }
-                else if (AssignedPhysicalMaterial && SampleSettings.PhysicalMaterial && AssignedPhysicalMaterial != SampleSettings.PhysicalMaterial)
-                {
-                    bMixedPhysicalMaterials = true;
-                }
-            }
-            for (const float BoundaryAlpha : MaterialProbeAlphas)
-            {
-                const FRallyRoadSettings BoundarySettings = EvaluateSettings(Segment, BoundaryAlpha);
-                bSawPhysicalMaterial |= BoundarySettings.PhysicalMaterial != nullptr;
-                bSawUnspecifiedPhysicalMaterial |= BoundarySettings.PhysicalMaterial == nullptr;
-                if (!AssignedPhysicalMaterial && BoundarySettings.PhysicalMaterial) AssignedPhysicalMaterial = BoundarySettings.PhysicalMaterial;
-                else if (AssignedPhysicalMaterial && BoundarySettings.PhysicalMaterial && AssignedPhysicalMaterial != BoundarySettings.PhysicalMaterial) bMixedPhysicalMaterials = true;
-            }
-            for (int32 ProbeIndex = 0; ProbeIndex + 1 < MaterialProbeAlphas.Num(); ++ProbeIndex)
-            {
-                const float LeftAlpha = MaterialProbeAlphas[ProbeIndex];
-                const float RightAlpha = MaterialProbeAlphas[ProbeIndex + 1];
-                const float ProbeAlpha = (LeftAlpha + RightAlpha) * 0.5f;
-                const FRallyRoadSettings ProbeSettings = EvaluateSettings(Segment, ProbeAlpha);
-                bSawPhysicalMaterial |= ProbeSettings.PhysicalMaterial != nullptr;
-                bSawUnspecifiedPhysicalMaterial |= ProbeSettings.PhysicalMaterial == nullptr;
-                if (!AssignedPhysicalMaterial && ProbeSettings.PhysicalMaterial) AssignedPhysicalMaterial = ProbeSettings.PhysicalMaterial;
-                else if (AssignedPhysicalMaterial && ProbeSettings.PhysicalMaterial && AssignedPhysicalMaterial != ProbeSettings.PhysicalMaterial) bMixedPhysicalMaterials = true;
-            }
-            if (bMixedPhysicalMaterials || (bSawPhysicalMaterial && bSawUnspecifiedPhysicalMaterial))
-            {
-                UPhysicalMaterial* SegmentPhysicalMaterial = NewObject<UPhysicalMaterial>(CollisionMesh, NAME_None, RF_Transient);
-                SegmentPhysicalMaterial->Friction = FMath::Clamp(FrictionSum / 5.0f, 0.0f, 4.0f);
-                CollisionMesh->SetPhysMaterialOverride(SegmentPhysicalMaterial);
-                UE_LOG(LogTemp, Warning, TEXT("RallyCourse: segment %s has mixed physical materials; using sampled average friction for collision."), *Segment.Id.ToString());
-            }
-            else if (AssignedPhysicalMaterial)
-            {
-                CollisionMesh->SetPhysMaterialOverride(AssignedPhysicalMaterial);
+                CollisionMesh->SetPhysMaterialOverride(MidSettings.PhysicalMaterial);
             }
             else
             {
-                UPhysicalMaterial* SegmentPhysicalMaterial = NewObject<UPhysicalMaterial>(CollisionMesh, NAME_None, RF_Transient);
-                SegmentPhysicalMaterial->Friction = FMath::Clamp(FrictionSum / 5.0f, 0.0f, 4.0f);
-                CollisionMesh->SetPhysMaterialOverride(SegmentPhysicalMaterial);
+                UPhysicalMaterial* GeneratedMaterial = NewObject<UPhysicalMaterial>(CollisionMesh, NAME_None, RF_Transient);
+                GeneratedMaterial->Friction = FMath::Clamp(MidSettings.Friction, 0.0f, 4.0f);
+                CollisionMesh->SetPhysMaterialOverride(GeneratedMaterial);
             }
             SegmentCollisionMeshes.Add(CollisionMesh);
         }

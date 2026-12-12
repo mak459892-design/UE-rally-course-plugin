@@ -230,6 +230,8 @@ public:
     UFUNCTION(BlueprintPure, Category="Course|Physics")
     float GetFrictionAtSegmentAlpha(const FGuid& SegmentId, float Alpha) const;
 
+    bool GetEditorSegmentFrame(const FGuid& SegmentId, float Alpha, FVector& OutLocation, FVector& OutForward, FVector& OutRight) const;
+
 #if WITH_EDITOR
     virtual void PostEditChangeProperty(FPropertyChangedEvent& PropertyChangedEvent) override;
 #endif
