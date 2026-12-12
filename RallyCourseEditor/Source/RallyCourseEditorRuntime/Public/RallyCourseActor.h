@@ -6,13 +6,30 @@
 #include "Components/BoxComponent.h"
 #include "ProceduralMeshComponent.h"
 #include "UObject/UnrealType.h"
+#include "Misc/Paths.h"
 #include "RallyCourseData.h"
 #include "RallyCourseActor.generated.h"
 
 class UPhysicalMaterial;
+class UMaterialInterface;
 class UPCGGraph;
 class UPCGComponent;
 class ALandscape;
+
+USTRUCT(BlueprintType)
+struct RALLYCOURSEEDITORRUNTIME_API FRallyGeologyLayer
+{
+    GENERATED_BODY()
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Geology")
+    FName LayerName = TEXT("Fill");
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Geology", meta=(ClampMin="1.0"))
+    float Thickness = 100.0f;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Geology")
+    TObjectPtr<UMaterialInterface> Material = nullptr;
+};
 
 UCLASS(BlueprintType)
 class RALLYCOURSEEDITORRUNTIME_API ARallyCourseActor : public AActor
@@ -79,6 +96,18 @@ public:
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Course|OpenWorld|Landscape")
     TObjectPtr<ALandscape> TargetLandscape;
 
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Course|OpenWorld|Landscape|Edit Layers")
+    bool bUseLandscapeEditLayer = true;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Course|OpenWorld|Landscape|Edit Layers")
+    FName LandscapeEditLayerName = TEXT("RallyCourse");
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Course|OpenWorld|Landscape|Backup")
+    bool bAutomaticallyBackupLandscapeHeightmap = true;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Course|OpenWorld|Landscape|Backup")
+    FDirectoryPath LandscapeHeightmapBackupDirectory;
+
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Course|OpenWorld|Landscape", meta=(ClampMin="0.0"))
     float LandscapeRoadCutDepth = 25.0f;
 
@@ -99,6 +128,21 @@ public:
 
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Course|OpenWorld|Landscape", meta=(ClampMin="1"))
     int32 LandscapeMaxEditedVertices = 4000000;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Course|OpenWorld|Landscape|Embankment")
+    bool bGenerateEmbankment = false;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Course|OpenWorld|Landscape|Embankment", meta=(ClampMin="0.0"))
+    float EmbankmentWidth = 1200.0f;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Course|OpenWorld|Landscape|Embankment", meta=(ClampMin="0.0"))
+    float EmbankmentDepth = 300.0f;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Course|OpenWorld|Landscape|Embankment", meta=(ClampMin="0.01"))
+    float EmbankmentSlopeRatio = 1.5f;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Course|OpenWorld|Landscape|Embankment")
+    TArray<FRallyGeologyLayer> EmbankmentGeologyLayers;
 
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Course|OpenWorld|Landscape")
     TObjectPtr<ALandscape> LandscapeCutBaselineLandscape;
@@ -173,6 +217,7 @@ private:
     void ApplyGeneratedPhysicalMaterial();
 #if WITH_EDITOR
     void RestorePreviousLandscapeIfTargetChanged();
+    bool BackupLandscapeHeightmapToFile(const TArray<uint16>& HeightData, int32 MinX, int32 MinY, int32 MaxX, int32 MaxY) const;
 #endif
     TArray<int32> GetOrderedSegmentIndices() const;
     bool GetSegmentFrame(const FRallyCourseSegment& Segment, float Alpha, FVector& OutLocation, FVector& OutForward, FVector& OutRight) const;

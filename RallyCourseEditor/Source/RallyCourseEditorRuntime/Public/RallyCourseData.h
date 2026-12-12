@@ -53,6 +53,7 @@ enum class ERallyAccessoryCategory : uint8
     RetainingWall,
     GuardRail,
     Curb,
+    Drainage,
     Custom
 };
 

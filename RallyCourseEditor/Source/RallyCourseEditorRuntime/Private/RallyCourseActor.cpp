@@ -9,6 +9,9 @@
 #include "LandscapeInfo.h"
 #include "LandscapeEdit.h"
 #include "ScopedTransaction.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Paths.h"
+#include "Serialization/BufferArchive.h"
 #endif
 
 namespace RallyCoursePrivate
@@ -239,6 +242,44 @@ void ARallyCourseActor::BuildEnvironmentPCG()
     EnvironmentPCGComponent->Generate();
 }
 
+bool ARallyCourseActor::BackupLandscapeHeightmapToFile(const TArray<uint16>& HeightData, int32 MinX, int32 MinY, int32 MaxX, int32 MaxY) const
+{
+#if WITH_EDITOR
+    if (!bAutomaticallyBackupLandscapeHeightmap || HeightData.Num() == 0) return false;
+    const FString Directory = LandscapeHeightmapBackupDirectory.Path.IsEmpty()
+        ? FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("RallyCourseHeightmaps"))
+        : LandscapeHeightmapBackupDirectory.Path;
+    IFileManager::Get().MakeDirectory(*Directory, true);
+    const FString SafeActorName = GetName().Replace(TEXT("/"), TEXT("_"));
+    const FString Timestamp = FDateTime::Now().ToString(TEXT("%Y%m%d_%H%M%S"));
+    const FString Filename = FString::Printf(TEXT("%s_%s_%d_%d_%d_%d.rallyheightmap"),
+        *SafeActorName, *Timestamp, MinX, MinY, MaxX, MaxY);
+    const FString FilePath = FPaths::Combine(Directory, Filename);
+    FBufferArchive Archive;
+    int32 Version = 1;
+    Archive << Version;
+    Archive << MinX;
+    Archive << MinY;
+    Archive << MaxX;
+    Archive << MaxY;
+    Archive << const_cast<TArray<uint16>&>(HeightData);
+    const bool bSaved = FFileHelper::SaveArrayToFile(Archive, *FilePath);
+    Archive.FlushCache();
+    Archive.Empty();
+    if (!bSaved)
+    {
+        UE_LOG(LogTemp, Warning, TEXT("RallyCourse: Failed to back up Landscape heightmap to '%s'."), *FilePath);
+    }
+    else
+    {
+        UE_LOG(LogTemp, Display, TEXT("RallyCourse: Landscape heightmap backup written to '%s'."), *FilePath);
+    }
+    return bSaved;
+#else
+    return false;
+#endif
+}
+
 void ARallyCourseActor::RestorePreviousLandscapeIfTargetChanged()
 {
 #if WITH_EDITOR
@@ -292,12 +333,37 @@ void ARallyCourseActor::RebuildLandscapeHeightmap()
     }
     if (TargetLandscape->bCanHaveLayersContent)
     {
-        UE_LOG(LogTemp, Warning, TEXT("RallyCourse: layered Landscape editing is not changed implicitly; select a non-layered target or apply the cut through a Landscape edit layer."));
-        return;
+        if (!bUseLandscapeEditLayer)
+        {
+            UE_LOG(LogTemp, Warning, TEXT("RallyCourse: TargetLandscape uses Edit Layers, but bUseLandscapeEditLayer is disabled."));
+            return;
+        }
+        if (LandscapeEditLayerName.IsNone())
+        {
+            UE_LOG(LogTemp, Warning, TEXT("RallyCourse: LandscapeEditLayerName is empty."));
+            return;
+        }
     }
 
     ULandscapeInfo* LandscapeInfo = TargetLandscape->GetLandscapeInfo();
     if (!LandscapeInfo) return;
+    TUniquePtr<FScopedSetLandscapeEditingLayer> LandscapeEditLayerScope;
+    if (TargetLandscape->bCanHaveLayersContent)
+    {
+        const FLandscapeLayer* EditLayer = TargetLandscape->GetLayer(LandscapeEditLayerName);
+        if (!EditLayer)
+        {
+            UE_LOG(LogTemp, Warning, TEXT("RallyCourse: Landscape Edit Layer '%s' does not exist; create it in the Landscape editor first."), *LandscapeEditLayerName.ToString());
+            return;
+        }
+        LandscapeEditLayerScope = MakeUnique<FScopedSetLandscapeEditingLayer>(
+            TargetLandscape,
+            EditLayer->Guid,
+            [Landscape = TargetLandscape]()
+            {
+                Landscape->RequestLayersContentUpdate(ELandscapeLayerUpdateMode::Update_All);
+            });
+    }
     FIntRect LandscapeExtent;
     if (!LandscapeInfo->GetLandscapeExtent(LandscapeExtent)) return;
 
@@ -357,7 +423,8 @@ void ARallyCourseActor::RebuildLandscapeHeightmap()
             if (!Accessory.bEnabled || Accessory.EndAlpha <= Accessory.StartAlpha || Accessory.Side == 0) continue;
             const bool bIsRoadEdgeAccessory = Accessory.Category == ERallyAccessoryCategory::Sidewalk ||
                 Accessory.Category == ERallyAccessoryCategory::Fence || Accessory.Category == ERallyAccessoryCategory::RetainingWall ||
-                Accessory.Category == ERallyAccessoryCategory::GuardRail || Accessory.Category == ERallyAccessoryCategory::Curb;
+                Accessory.Category == ERallyAccessoryCategory::GuardRail || Accessory.Category == ERallyAccessoryCategory::Curb ||
+                Accessory.Category == ERallyAccessoryCategory::Drainage;
             if (!bIsRoadEdgeAccessory) continue;
             if (Accessory.Category == ERallyAccessoryCategory::GuardRail && !Accessory.ImportedProfile) continue;
 
@@ -478,7 +545,7 @@ void ARallyCourseActor::RebuildLandscapeHeightmap()
                     ? Accessory.HeightOffset + FMath::Max(1.0f, Accessory.PostHeight) * EffectiveScaleY
                     : Accessory.Category == ERallyAccessoryCategory::RetainingWall
                     ? (Accessory.HeightOffset + RetainingWallTopBoundaryZ * EffectiveScaleY) * EndSlopeFactor
-                    : (Accessory.Category == ERallyAccessoryCategory::Sidewalk || Accessory.Category == ERallyAccessoryCategory::Curb || Accessory.Category == ERallyAccessoryCategory::GuardRail
+                    : (Accessory.Category == ERallyAccessoryCategory::Sidewalk || Accessory.Category == ERallyAccessoryCategory::Curb || Accessory.Category == ERallyAccessoryCategory::GuardRail || Accessory.Category == ERallyAccessoryCategory::Drainage
                         ? Accessory.HeightOffset + OuterProfileTopZ * EffectiveScaleY : Accessory.HeightOffset);
                 const float RetainingWallBottomOffset = (Accessory.HeightOffset + OuterProfileBottomZ * EffectiveScaleY) * EndSlopeFactor;
                 const FVector BoundaryWorldLocation = Location + BankedRight * EdgeOffset + SurfaceUp * (bConnectRetainingWallBottom ? RetainingWallBottomOffset : AccessoryTopOffset);
@@ -608,6 +675,7 @@ void ARallyCourseActor::RebuildLandscapeHeightmap()
     LandscapeCutBaselineMaxX = MaxX;
     LandscapeCutBaselineMaxY = MaxY;
     LandscapeCutBaselineHeightData = HeightData;
+    BackupLandscapeHeightmapToFile(HeightData, MinX, MinY, MaxX, MaxY);
 
     const float MaxSpatialInfluence = FMath::Max(
         FMath::Max(GridCutWidthX + GridBlendWidthX, GridFillWidthX + GridFillBlendWidthX),
@@ -2256,6 +2324,72 @@ void ARallyCourseActor::BuildAccessoryMesh()
                 AccessoryMesh->CreateMeshSection(SectionIndex, Vertices, Indices, Normals, UV0, {}, {}, false);
                 AccessoryMesh->SetMaterial(SectionIndex, Accessory.Material);
                 ++SectionIndex;
+            }
+        }
+    }
+
+    if (bGenerateEmbankment && EmbankmentWidth > KINDA_SMALL_NUMBER && EmbankmentDepth > KINDA_SMALL_NUMBER)
+    {
+        TArray<FRallyGeologyLayer> Layers = EmbankmentGeologyLayers;
+        if (Layers.Num() == 0)
+        {
+            FRallyGeologyLayer DefaultLayer;
+            DefaultLayer.LayerName = TEXT("Fill");
+            DefaultLayer.Thickness = EmbankmentDepth;
+            Layers.Add(DefaultLayer);
+        }
+        const int32 EmbankmentSamples = FMath::Max(2, Samples);
+        for (const int32 OrderedIndex : OrderedSegments)
+        {
+            const FRallyCourseSegment& Segment = CourseData->Segments[OrderedIndex];
+            for (int32 LayerIndex = 0; LayerIndex < Layers.Num(); ++LayerIndex)
+            {
+                const FRallyGeologyLayer& Layer = Layers[LayerIndex];
+                float LayerTopDepth = 0.0f;
+                for (int32 PreviousLayerIndex = 0; PreviousLayerIndex < LayerIndex; ++PreviousLayerIndex)
+                {
+                    LayerTopDepth += Layers[PreviousLayerIndex].Thickness;
+                }
+                LayerTopDepth = FMath::Clamp(LayerTopDepth, 0.0f, EmbankmentDepth);
+                const float LayerBottomDepth = FMath::Clamp(LayerTopDepth + Layer.Thickness, 0.0f, EmbankmentDepth);
+                if (LayerBottomDepth <= LayerTopDepth + KINDA_SMALL_NUMBER) continue;
+                for (int32 SidePass = -1; SidePass <= 1; SidePass += 2)
+                {
+                    TArray<FVector> Vertices;
+                    TArray<int32> Indices;
+                    TArray<FVector> Normals;
+                    TArray<FVector2D> UV0;
+                    for (int32 SampleIndex = 0; SampleIndex <= EmbankmentSamples; ++SampleIndex)
+                    {
+                        const float Alpha = static_cast<float>(SampleIndex) / EmbankmentSamples;
+                        FVector Location, Forward, Right;
+                        if (!GetSegmentFrame(Segment, Alpha, Location, Forward, Right)) continue;
+                        const FRallyRoadSettings RoadSettings = EvaluateSettings(Segment, Alpha);
+                        const FVector BankedRight = FQuat(Forward, FMath::DegreesToRadians(RoadSettings.BankAngle)).RotateVector(Right).GetSafeNormal();
+                        const FVector SurfaceUp = FVector::CrossProduct(Forward, BankedRight).GetSafeNormal();
+                        const float HalfRoadWidth = FMath::Max(1.0f, RoadSettings.Width * 0.5f);
+                        const float Side = static_cast<float>(SidePass);
+                        const FVector RoadEdge = Location + BankedRight * (Side * HalfRoadWidth);
+                        const float TopSlopeOffset = FMath::Min(EmbankmentWidth, LayerTopDepth * FMath::Max(0.01f, EmbankmentSlopeRatio));
+                        const float BottomSlopeOffset = FMath::Min(EmbankmentWidth, LayerBottomDepth * FMath::Max(0.01f, EmbankmentSlopeRatio));
+                        const FVector Inner = RoadEdge + BankedRight * (Side * TopSlopeOffset) - SurfaceUp * LayerTopDepth;
+                        const FVector Outer = RoadEdge + BankedRight * (Side * BottomSlopeOffset) - SurfaceUp * LayerBottomDepth;
+                        const int32 Base = Vertices.Num();
+                        Vertices.Append({ RallyCoursePrivate::ToLocalPosition(AccessoryMesh, Inner), RallyCoursePrivate::ToLocalPosition(AccessoryMesh, Outer) });
+                        Normals.Append({ RallyCoursePrivate::ToLocalNormal(AccessoryMesh, SurfaceUp), RallyCoursePrivate::ToLocalNormal(AccessoryMesh, SurfaceUp) });
+                        UV0.Append({ FVector2D(Alpha, LayerTopDepth), FVector2D(Alpha, LayerBottomDepth) });
+                        if (SampleIndex > 0)
+                        {
+                            Indices.Append({ Base - 2, Base, Base - 1, Base - 1, Base, Base + 1 });
+                        }
+                    }
+                    if (Vertices.Num() > 0 && Indices.Num() > 0)
+                    {
+                        AccessoryMesh->CreateMeshSection(SectionIndex, Vertices, Indices, Normals, UV0, {}, {}, false);
+                        AccessoryMesh->SetMaterial(SectionIndex, Layer.Material);
+                        ++SectionIndex;
+                    }
+                }
             }
         }
     }
