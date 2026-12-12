@@ -1406,11 +1406,28 @@ void ARallyCourseActor::BuildRoadMesh()
     float DistanceBeforeSegment = 0.0f;
     const TArray<int32> OrderedSegments = GetOrderedSegmentIndices();
 
+    auto CountIncidentSegments = [this](const FGuid& NodeId)
+    {
+        int32 Count = 0;
+        if (!CourseData) return Count;
+        for (const FRallyCourseSegment& Candidate : CourseData->Segments)
+        {
+            if (Candidate.StartNodeId == NodeId || Candidate.EndNodeId == NodeId) ++Count;
+        }
+        return Count;
+    };
+
     for (const int32 OrderedIndex : OrderedSegments)
     {
         const FRallyCourseSegment& Segment = CourseData->Segments[OrderedIndex];
         const int32 StartVertex = Vertices.Num();
         const float SegmentLength = EstimateSegmentDistance(Segment, 1.0f);
+        const FRallyCourseNode* StartNode = CourseData->FindNode(Segment.StartNodeId);
+        const FRallyCourseNode* EndNode = CourseData->FindNode(Segment.EndNodeId);
+        const bool bTrimStart = bTrimRoadEdgesAtJunctions && StartNode && CountIncidentSegments(StartNode->Id) >= 3;
+        const bool bTrimEnd = bTrimRoadEdgesAtJunctions && EndNode && CountIncidentSegments(EndNode->Id) >= 3;
+        const float TrimStartAlpha = bTrimStart ? FMath::Clamp(JunctionRoadTrimDistance / FMath::Max(1.0f, SegmentLength), 0.0f, 0.45f) : 0.0f;
+        const float TrimEndAlpha = bTrimEnd ? FMath::Clamp(JunctionRoadTrimDistance / FMath::Max(1.0f, SegmentLength), 0.0f, 0.45f) : 0.0f;
         bool bValidSegment = true;
         for (int32 ValidationIndex = 0; ValidationIndex <= Samples; ++ValidationIndex)
         {
@@ -1429,7 +1446,7 @@ void ARallyCourseActor::BuildRoadMesh()
         }
         for (int32 i = 0; i <= Samples; ++i)
         {
-            const float A = static_cast<float>(i) / Samples;
+            const float A = FMath::Lerp(TrimStartAlpha, 1.0f - TrimEndAlpha, static_cast<float>(i) / Samples);
             FVector Location, Forward, Right;
             if (!GetSegmentFrame(Segment, A, Location, Forward, Right)) continue;
             const FRallyRoadSettings Settings = EvaluateSettings(Segment, A);
@@ -1489,6 +1506,16 @@ void ARallyCourseActor::BuildJunctionMesh()
     };
 
     int32 SectionIndex = 0;
+    auto CountIncidentSegments = [this](const FGuid& NodeId)
+    {
+        int32 Count = 0;
+        if (!CourseData) return Count;
+        for (const FRallyCourseSegment& Candidate : CourseData->Segments)
+        {
+            if (Candidate.StartNodeId == NodeId || Candidate.EndNodeId == NodeId) ++Count;
+        }
+        return Count;
+    };
     for (const FRallyCourseNode& Node : CourseData->Nodes)
     {
         TArray<FJunctionBoundaryPoint> Boundary;
@@ -1511,7 +1538,12 @@ void ARallyCourseActor::BuildJunctionMesh()
             if (bIsStart && bIsEnd) continue;
             ++IncidentSegmentCount;
 
-            const float Alpha = bIsStart ? 0.0f : 1.0f;
+            const float SegmentLength = EstimateSegmentDistance(Segment, 1.0f);
+            const bool bTrimEndpoint = bTrimRoadEdgesAtJunctions && CountIncidentSegments(Node.Id) >= 3;
+            const float TrimAlpha = bTrimEndpoint
+                ? FMath::Clamp(JunctionRoadTrimDistance / FMath::Max(1.0f, SegmentLength), 0.0f, 0.45f)
+                : 0.0f;
+            const float Alpha = bIsStart ? TrimAlpha : 1.0f - TrimAlpha;
             FVector Location, Forward, Right;
             if (!GetSegmentFrame(Segment, Alpha, Location, Forward, Right)) continue;
             const FRallyRoadSettings Settings = EvaluateSettings(Segment, Alpha);

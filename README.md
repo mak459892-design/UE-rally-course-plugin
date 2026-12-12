@@ -1,47 +1,291 @@
 # Rally Course Editor for Unreal Engine 5.9
 
-UE5.9向けのラリーコース制作プラグインです。道路の中心線をNode、Node間区間をSegment、Segment上の道路設定点をPointとして分離しています。道路周辺はUEのPCG Frameworkで生成し、World PartitionのData Layer／HLOD Layer運用に接続できます。
+UE5.9向けのラリーコース制作プラグインです。Node、Segment、Pointでコースを定義し、道路メッシュ、車線、付属物、分岐、交差点、Landscape編集、PCGによる周辺環境生成を同じActorから管理します。
 
-## 導入
+## 対応範囲
 
-`RallyCourseEditor` フォルダをUE5.9プロジェクトの `Plugins/` にコピーし、Visual Studio project filesを再生成してC++ Editorターゲットをビルドしてください。`ProceduralMeshComponent` と `PCG` プラグインが有効であることを確認してください。レベルに `RallyCourseActor` を配置し、`URallyCourseData` のData Assetを指定して **Rebuild Course** を実行します。
+- Unreal Engine 5.9向けのC++ Editorプラグイン構成
+- NodeとSegmentによる直線、曲線、分岐、交差点、閉路
+- Pointごとの道路幅、クラウン、バンク、粗さ、摩擦、車線設定の補間
+- 道路メッシュと車線マーキングのProcedural Mesh生成
+- Sidewalk、Drainage、Curb、RetainingWall、GuardRailなどの連続付属物
+- Fenceの柱を弧長ベースで配置
+- 交差点Nodeに接続する道路端の自動トリミング
+- Landscape heightmapの道路切削、盛土、道路端接続
+- Landscape Edit Layersへの書き込みと編集前heightmapの外部バックアップ
+- 盛土の法面、地質レイヤー、排水構造の生成
+- PCG Graphアセットの自動作成とWorld Partition運用への接続
+- FBX、OBJ、glTF、glBによる断面形状のインポート
+- 3Dビューポート上のNode／Pointハンドル編集と専用Undo／Redo
 
-## 最新修正
+## 導入方法
 
-分岐・閉路で順序が一意でない場合に対応するため、`URallyCourseData::TraversalSegmentOrder` を追加しました。この配列にSegment GUIDを指定すると、接続可能な範囲でその順序を優先し、未指定Segmentは接続関係、`TraversalStartSegmentId`、GUID文字列順の決定的フォールバックで補完します。未知GUID、重複、接続不整合は警告してフォールバックします。TSetの列挙順には依存しません。
+### 1. プラグインを配置する
 
-物理マテリアルはRoadMesh全体の平均値で上書きしません。表示用RoadMeshはCollision無効とし、Segmentごとの非表示Collision ProceduralMeshを生成します。`FRallyRoadSettings::PhysicalMaterial` がSegment全体で一つに統一されている場合だけ、そのアセットを適用します。Segment内でPointの物理マテリアルが混在する場合、または指定あり／未指定が混在する場合は、全Point境界と区間中点を検査して混在を検出し、誤ったアセットの全面適用を避け、サンプルしたFriction平均値からランタイム `UPhysicalMaterial` を生成して警告します。Junctionでも同じ混在時フォールバックを行い、Collisionパッチ自体は維持します。Point位置ごとの数値摩擦は `GetFrictionAtSegmentAlpha` で取得できます。
+GitHubからリポジトリを取得します。
 
-付属物は断面三角形の3辺すべてを押し出す方式を廃止しました。断面頂点を位置溶接し、三角形エッジの出現回数を数えて、1回だけ現れる外周エッジだけをSegment沿いに押し出します。開始・終了位置では断面三角形をキャップとして追加し、`bGenerateEndCaps` で端面生成を切り替えられます。
+```text
+git clone https://github.com/mak459892-design/UE-rally-course-plugin.git
+```
 
-断面三角形はインデックス範囲と面積を検証し、退化三角形を警告付きで除外します。外周頂点の次数を検証して閉じた多角形であることを確認し、2回出現する内部エッジ、3回以上出現する非多様体エッジ、閉路にならない断面は生成前に警告して拒否します。自己交差や複雑な非多様体を自動修復する機能ではないため、インポート前にクリーンな2D断面メッシュへ整理することを推奨します。
+リポジトリ内の次のフォルダを、UE5.9プロジェクトの`Plugins`へコピーします。
 
-## 主な機能
+```text
+UE-rally-course-plugin/RallyCourseEditor
+```
 
-車線の点線パターンは、Segment内だけでなく次Segmentへ進む累積距離も曲線弧長で加算します。クラウンは横断方向を分割した道路頂点へ適用し、Roughnessはコース全体の曲線実距離を入力にした決定的Perlin Noiseで生成します。道路と車線の三角形winding、法線、ローカル座標変換も統一しています。車線はSolid、Dashed、Double、車線幅、高さ、左右位置、点線長、点線間隔、マテリアル、車線数変更区間の連続的な境界移動に対応します。3本以上のSegmentが同一Nodeへ接続する場合は、接続端部を覆うJunctionMeshとCollisionパッチを生成します。
+配置後の例です。
 
-最初のPointより手前では、SegmentのBaseSettings／Base LaneSettingsから最初のPointへ補間し、最後のPointより後ろは最後のPoint設定を維持します。通常の付属物は `FRallyAccessorySettings` の `ImportedProfile` に指定したStatic MeshのLOD0断面を使用し、ProfileのYを道路横方向、Zを高さ方向として、左右、道路端からの距離、高さ、スケール、生成開始／終了位置、マテリアルを反映します。`Category=Fence` かつ `PostMesh` を指定した場合は、断面押し出しではなく弧長ベースで柱を配置し、`PostSpacing` と `PostHeight` を反映します。Landscape接続時は、Sidewalk／Curb／Fence／GuardRailの実際の外端を道路端として扱い、通常のRetainingWallは同じ側の最外端にある天端を道路端として扱います。`HeightOffset` が負、または擁壁断面の外側下端が道路面より低いRetainingWallでは、道路側の内端を天端、Landscape側の外端を断面の下端として別々の連続境界線にし、外側下端の高さへLandscapeを一致させます。擁壁の開始・終了部は `RetainingWallEndSlopeLength` の距離で高さ全体を0へ下げ、擁壁が急に途切れない斜めの接続にします。値が0なら終端の斜面処理を無効にします。`HeightOffset` を負にすると、写真のように道路面より下へ擁壁を配置できます。
+```text
+MyRallyProject/
+├─ MyRallyProject.uproject
+└─ Plugins/
+   └─ RallyCourseEditor/
+      ├─ RallyCourseEditor.uplugin
+      └─ Source/
+```
 
-## UE5.9 PCG／World Partition環境生成
+### 2. 必要なUEプラグインを有効にする
 
-`RallyCourseActor` の `Course|OpenWorld|PCG` カテゴリで `bEnableEnvironmentGeneration` を有効にし、UE5.9で作成した `EnvironmentPCGGraph` を指定して **Rebuild Environment** または **Rebuild Course** を実行します。`EnvironmentGenerationRadius` はコース全体を覆う非表示Boundsの外側マージンです。Boundsの中心はNode範囲の中心で、X／YのExtentはNode範囲の半寸法にこのマージンを加えます。Nodeがない場合だけ半径をExtentとして使います。`Clear Environment` で、このActorが生成したPCGコンポーネントを消去できます。
+UE5.9 Editorの **Edit > Plugins** で、少なくとも次を有効にします。
 
-PCGグラフ側では、Surface Sampler／Landscape入力から植生・岩・小物を生成し、道路を避けるマスクや距離条件をグラフに設定してください。UE公式のWorld Partition連携仕様に従い、生成元ActorをData LayerとHLOD Layerへ割り当て、Spawn Actor／Create Target ActorのData Layer Source TypeとHLOD Source TypeをSelfにすると、生成Actorへ同じレイヤーを継承できます。`EnvironmentDataLayerLabel` と `EnvironmentHLODLayerLabel` はプロジェクト側のレイヤー命名を記録する設定値です。Data Layerアセット自体の割り当てはUE5.9 World Settings／Data Layersウィンドウで行います。
+- Procedural Mesh Component
+- PCG
+- World Partitionを使う場合は、プロジェクト側のWorld Partition関連機能
 
-UE5.9のConcave Hull、Mesh PartitionとPCG連携改善を利用できるグラフ構成を前提にしています。World Partitionのストリーミング、Data Layer、HLODはLevel側の設定が必要です。`Create Environment PCG Graph Asset` は `EnvironmentPCGGraphAssetPath` に空のPCGグラフアセットを作成または再利用し、Actorへ割り当てます。生成したグラフへSurface SamplerやLandscape入力を追加してから再生成してください。
+PCGを使用しない場合でも、プラグインのC++モジュールはPCG型を参照するため、プロジェクト構成に応じてPCGプラグインを有効にしてください。
 
-## Landscape heightmap生成、道路切削、道路支持用盛土
+### 3. C++プロジェクトを生成してビルドする
 
-`Course|OpenWorld|Landscape` の `TargetLandscape` に対象Landscapeを指定し、`LandscapeRoadCutDepth`、`LandscapeCutWidth`、`LandscapeBlendWidth` を設定して **Rebuild Landscape Heightmap** を実行します。道路の全Segmentを弧長方向にサンプリングし、Landscapeの既存heightmapを読み取って道路中心線に近い範囲だけを道路基準高さ以下へ滑らかに切削します。道路の基準高さにはRoadMeshと同じ弧長入力のRoughnessを反映します。Landscape接続境界は道路中心線だけでなく、実際に生成されるSidewalk／Curb／Fence／GuardRailの外側、通常のRetainingWallの最外側天端、道路下配置のRetainingWallの外側下端を連続線分として評価して決めます。付属物境界のLandscape頂点は、地形が高い場合は切削し、低い場合は盛土して、付属物の外端高さへ一致させます。道路中央側の通常サンプルには `LandscapeRoadCutDepth` を適用します。`bEnableLandscapeFill` を有効にすると、道路または付属物境界の基準高さより低い地形を `LandscapeFillWidth` の範囲まで盛り上げ、`LandscapeFillBlendWidth` で周辺地形へ滑らかにつなぎます。盛土の通常目標高さは道路面より `LandscapeRoadCutDepth` だけ下ですが、付属物の天端境界・道路下擁壁の下端境界は、それぞれの境界高さへ一致させます。道路幅は各SampleのPoint設定から取得するため、幅変更・バンク・高低差に追従します。書き戻しにはUE5.9の`FHeightmapAccessor`を使用し、対象LandscapeをDirtyとして保存対象にします。
+`.uproject`を右クリックして **Generate Visual Studio project files** を実行します。Visual Studioで`<ProjectName>Editor`ターゲットを選び、`Development Editor`と対象プラットフォームでビルドします。
 
-この処理は既存Landscapeを変更するため、Landscapeアセット／Levelを保存する前にバックアップしてください。Actorには切削・盛土前の対象範囲heightmapと前回適用値を保持します。再実行時に現在値が前回適用値と一致した場合だけ基準heightmapを復元してから再適用します。外部編集を検出した場合は、同じ範囲なら現在値を新しい基準として扱います。外部編集後に切削・盛土範囲が変わった場合は、旧編集の追跡を失わないよう再構築を中止します。`LandscapeMaxEditedVertices` を超える範囲もEditorの長時間処理を避けるため中止します。Landscapeの回転・負スケール・非均一X/YスケールはLandscapeローカル座標と軸別ワールド距離で処理します。盛土を無効にした場合、現実の道路より地形が低い場所は変更せず、切削だけを行います。Landscape Edit Layersが有効な対象は、`bUseLandscapeEditLayer` を有効にし、`LandscapeEditLayerName` に既存の編集レイヤー名を指定して書き込みます。指定レイヤーが存在しない場合は処理を中止し、既存レイヤーを暗黙に作成・変更しません。編集前の基準heightmapは、`LandscapeHeightmapBackupDirectory` が空ならプロジェクトの `Saved/RallyCourseHeightmaps`、指定時はそのディレクトリへ `.rallyheightmap` バイナリとして自動保存します。変更にはEditorトランザクションとLandscapeオブジェクトのModifyを使用しますが、Undo／RedoとEdit Layer合成結果の実機確認はUE5.9環境で必要です。
+初回ビルド後にUE Editorを起動し、Content Browserで次のアセットを作成または用意します。
 
-## 対象外
+- `RallyCourseData` Data Asset
+- 道路用マテリアル
+- 車線用マテリアル
+- 付属物用Static Meshまたは断面Static Mesh
+- 必要に応じてPhysical Material
+- 必要に応じてLandscape、PCG Graph、World Partition Data Layer
 
-3Dビューポート上では、Nodeを黄色、PointをシアンのEditorハンドルとして表示します。現在は可視化までで、ドラッグ移動と専用Undo操作は次段階です。割れ目・ひび割れの生成は次段階です。`Import Section Shape Files` からFBX／OBJ／glTF／glBをUEのインポーター経由で取り込み、`SectionShapeLibrary` に登録できます。現在は登録済みStatic Meshを各付属物の断面アセットとして指定してください。`ERallyAccessoryCategory::Drainage` は歩道・カーブと同じ連続断面押し出し系で、Segmentごとの `Accessories` エントリにより区間、左右、断面、幅、高さを変更できます。
+## 最初のコースを作る手順
 
-Fence柱の基本配置と、Sidewalk／Drainage／RetainingWall／Curb／GuardRailの連続断面押し出しは実装済みです。盛土は法面比率と地質レイヤーごとの厚さ・マテリアルを持つ断面メッシュとして生成できます。Fenceの横桟、柱ごとの個別Collision、標識・反射ポールなどのその他の離散配置型付属物は未完成です。今後はFence横桟、標識、反射ポールを弧長ベースのStatic Mesh配置系として拡張します。
+1. レベルへ`RallyCourseActor`を配置します。
+2. Actorの`CourseData`に`RallyCourseData`を指定します。
+3. Data AssetにNodeを追加します。
+4. NodeのGUIDを使ってSegmentの`StartNodeId`と`EndNodeId`を設定します。
+5. SegmentへPointを追加し、道路幅、路面、車線、付属物を設定します。
+6. 分岐や閉路で配列順を固定したい場合は、`TraversalSegmentOrder`へSegment GUIDを指定します。
+7. Actorの**Rebuild Course**を実行します。
+8. 道路、車線、付属物、交差点パッチを確認します。
+9. NodeまたはPointのハンドルをドラッグして形状を調整します。
+10. 必要に応じてUE EditorのUndo／Redoを実行します。
 
-JunctionMeshは現段階ではNode周辺の境界パッチ方式です。急角度・自己交差・大きく異なる高さやバンクを持つ交差点では生成を警告付きで拒否する場合があります。道路端のトリミング、交差点専用の車線マーキング、複雑な多レベル交差は次段階です。
+再生成時はData Assetの内容を読み直し、RoadMesh、LaneMesh、AccessoryMesh、JunctionMeshを更新します。生成結果を保存する場合は、LevelとData Assetを保存してください。
 
-UE本体がない環境ではUnrealHeaderToolと実コンパイルを実行できません。導入後はUE5.9のC++ Editorターゲットをビルドし、PCGプラグインを有効化したWorld Partition Levelで、PCGグラフのEditor生成・再生成・ストリーミング・HLODを確認してください。
+## Data Assetの設定
+
+### Node
+
+Nodeは道路の接続点です。位置とGUIDを持ちます。複数Segmentが同じNodeへ接続すると、分岐または交差点として扱われます。
+
+`bAutoTangent`を有効にしたNodeでは、Node配列の隣接順ではなく、Segmentの接続関係から接続方向を計算します。分岐では接続Segmentごとの方向を使うため、Nodes配列の並び順に依存しません。
+
+### Segment
+
+Segmentは開始Nodeから終了Nodeまでの道路区間です。Segmentの接続関係は次の値で定義します。
+
+- `StartNodeId`
+- `EndNodeId`
+- `PointIds`
+- `BaseSettings`
+- `BaseLaneSettings`
+- `Accessories`
+
+`PointIds`とPoints配列の参照がずれた場合は、Data Assetの整合性修復処理でGUIDを確認します。GUIDは重複させないでください。
+
+### Point
+
+PointはSegment上の設定点です。Pointの設定はSegmentの弧長方向に補間されます。
+
+- 最初のPointより前は、BaseSettingsから最初のPointへ補間
+- Point間はPointの補間方式に従って補間
+- 最後のPointより後は、最後のPoint設定を維持
+
+補間方式にはLinear、SmoothStep、Cubicを使用できます。StrengthとInfluenceは補間結果へ反映されます。
+
+## 道路メッシュと路面設定
+
+道路断面は横方向へ複数分割して生成します。クラウンは左右位置に応じて路面頂点の高さへ反映されます。BankAngleは道路進行方向を軸に断面を回転します。Roughnessはコース全体の弧長を入力にした決定的Perlin Noiseとして生成するため、Segment境界でノイズがリセットされません。
+
+生成頂点はActorのワールド位置を計算した後、ProceduralMeshComponentのローカル座標へ変換します。Actorを移動、回転、拡大縮小してもメッシュ位置がずれない構成です。
+
+道路メッシュの三角形winding、法線、UVを生成します。表示用RoadMeshのCollisionは無効化し、Segment単位の非表示Collision Meshを生成します。
+
+摩擦は次の2系統で扱います。
+
+- SegmentのPhysical Materialが区間全体で統一されている場合、そのアセットをCollisionへ適用
+- Point間でPhysical Materialが混在する場合、区間の数値Frictionから生成Physical Materialを作成
+
+`GetFrictionAtSegmentAlpha`を使うと、Segmentと弧長位置から補間済み摩擦値を取得できます。
+
+## 車線マーキング
+
+車線設定では、次の項目を指定できます。
+
+- 車線数
+- 車線幅
+- 左右位置
+- 高さ
+- Solid、Dashed、Double
+- 点線長
+- 点線間隔
+- 車線マテリアル
+- SegmentまたはPointごとの車線数変更
+
+点線の位置はNode間の直線距離ではなく、曲線の弧長で計算します。Segment境界を越えて累積距離を継続するため、カーブ区間でも点線パターンがずれにくくなっています。
+
+## 付属物の配置
+
+付属物はSegmentごとの`Accessories`へ登録します。付属物には区間、左右、道路端からの距離、断面、幅、高さ、スケール、マテリアルを設定します。
+
+道路内側から外側へ配置する基本順序は次のとおりです。
+
+```text
+道路 → Drainage／Curb → Sidewalk → RetainingWall → Fence
+```
+
+この順序はデータ上のカテゴリと道路端計算に使用します。付属物同士は同じSegmentに登録でき、Drainage、Sidewalk、Fence、RetainingWallを共存させられます。
+
+### 連続押し出し型
+
+次のカテゴリは断面形状を道路の弧長に沿って押し出します。
+
+- Drainage
+- Sidewalk
+- Curb
+- RetainingWall
+- GuardRail
+- Fence以外の連続形状付属物
+
+断面三角形の辺を検査し、外周エッジだけを押し出します。内部エッジの重複面は生成しません。始端と終端には`bGenerateEndCaps`に応じて端面を生成します。
+
+### Fence柱
+
+`Category=Fence`で`PostMesh`を指定した場合、Fenceは断面押し出しではなくStatic Mesh柱として配置します。
+
+- `PostSpacing`: 柱間隔
+- `PostHeight`: 柱の高さ
+- `PostMesh`: 柱のStatic Mesh
+- `PostMaterial`: 柱のマテリアル
+
+配置距離はSegmentの弧長を使用します。Fenceの横桟は実装対象外です。標識や反射ポールなどの離散配置型付属物は、今後Fence柱と同じ別系統へ拡張します。
+
+### 擁壁
+
+RetainingWallでは、通常配置と道路下配置を扱います。`HeightOffset`を負にすると道路面より低い位置へ配置できます。道路下配置では擁壁外側下端とLandscape面を同じ高さにします。
+
+擁壁の始端と終端には`RetainingWallEndSlopeLength`を使った斜めの接続を適用できます。擁壁の天端、外側下端、Landscape接続境界は道路側の付属物構成に応じて計算します。
+
+## 分岐・交差点と道路端トリミング
+
+3本以上のSegmentが同じNodeへ接続すると、そのNodeを交差点として扱います。交差点では、各道路の端をNode中心まで伸ばさず、`JunctionRoadTrimDistance`の距離だけSegment内部へ移動します。
+
+設定項目は次のとおりです。
+
+- `bTrimRoadEdgesAtJunctions`: 交差点端トリミングの有効化
+- `JunctionRoadTrimDistance`: Nodeから除外する距離
+
+距離はSegmentの弧長からAlphaへ変換します。短いSegmentでは最大45%までに制限し、道路全体が消えることを防ぎます。トリミング後の空間はJunctionMeshの境界パッチで接続します。直線交差、分岐、急角度、閉路では、JunctionMeshが各道路端を正しく覆うことを確認してください。
+
+## Landscape heightmap編集
+
+### 基本手順
+
+1. Actorの`TargetLandscape`へ対象Landscapeを指定します。
+2. `LandscapeRoadCutDepth`を設定します。
+3. `LandscapeCutWidth`と`LandscapeBlendWidth`を設定します。
+4. 盛土を使う場合は`bEnableLandscapeFill`を有効にします。
+5. `LandscapeFillWidth`と`LandscapeFillBlendWidth`を設定します。
+6. **Rebuild Landscape Heightmap**を実行します。
+
+道路中心線、道路端、付属物外端を弧長方向にサンプリングします。歩道、Drainage、Curb、Fence、GuardRailがある場合は、その外端をLandscape接続境界として扱います。通常のRetainingWallでは天端外端を境界とし、道路下配置では擁壁外側下端を境界とします。
+
+地形が道路基準より高い場合は切削します。地形が道路基準より低い場合は、`bEnableLandscapeFill`が有効なときだけ盛土します。境界付近はBlendWidthで周辺地形へ接続します。
+
+### Edit Layersとバックアップ
+
+`bUseLandscapeEditLayer`を有効にし、`LandscapeEditLayerName`へ既存のEdit Layer名を指定します。指定レイヤーが存在しない場合は、既存レイヤーを暗黙作成せず処理を中止します。
+
+`bAutomaticallyBackupLandscapeHeightmap`を有効にすると、編集前のheightmapを`.rallyheightmap`として保存します。保存先を指定しない場合は次のフォルダを使います。
+
+```text
+<Project>/Saved/RallyCourseHeightmaps
+```
+
+Landscape変更前にLevelとLandscapeアセットを保存し、外部バックアップも保管してください。Undo／RedoとEdit Layer合成結果はUE5.9実機で確認してください。
+
+### 盛土と地質レイヤー
+
+`bGenerateEmbankment`を有効にすると、道路支持用の盛土断面を生成します。`EmbankmentWidth`、`EmbankmentDepth`、`EmbankmentSlopeRatio`で法面を設定できます。`EmbankmentGeologyLayers`には地質レイヤー名、厚さ、マテリアルを指定できます。
+
+排水構造はDrainage付属物として道路端へ連続生成します。歩道、排水構造、柵、擁壁は同じ区間で併用できます。
+
+## PCGとWorld Partition
+
+### PCG Graphを作る
+
+1. `EnvironmentPCGGraphAssetPath`へ作成先を指定します。
+2. **Create Environment PCG Graph Asset**を実行します。
+3. 作成された`EnvironmentPCGGraph`を確認します。
+4. PCG GraphへLandscape入力、Surface Sampler、植生、岩、小物の生成ノードを追加します。
+5. `bEnableEnvironmentGeneration`を有効にします。
+6. **Rebuild Environment**または**Rebuild Course**を実行します。
+
+`EnvironmentGenerationBounds`はNode範囲を覆う非表示Boundsです。Node範囲の外側へ`EnvironmentGenerationRadius`を加えます。Nodeがない場合は半径をBoundsのExtentとして使います。
+
+### World Partition運用
+
+World Partition Level側でData LayerとHLOD Layerを作成します。`EnvironmentDataLayerLabel`と`EnvironmentHLODLayerLabel`はレイヤー名を管理するための設定値です。Data Layerアセットそのものの割り当てはWorld SettingsとData Layersウィンドウで行います。
+
+PCG Graph側では、道路を避ける距離条件やマスクを設定してください。PCGグラフの生成結果、ストリーミング、HLODの動作はプロジェクトのWorld Partition設定に依存します。
+
+## 断面形状のインポート
+
+**Import Section Shape Files**からFBX、OBJ、glTF、glBを選択します。UEのアセットインポーターを使ってStatic Meshとして取り込み、`SectionShapeLibrary`へ登録します。
+
+断面は次の座標規則で作成してください。
+
+- X: 断面内の任意の奥行き
+- Y: 道路横方向
+- Z: 高さ方向
+
+内部エッジ、退化三角形、非多様体エッジ、閉路にならない外周は警告して生成対象から除外します。複雑な断面はDCCツール側で重複頂点と内部面を整理してからインポートしてください。
+
+## 3D編集とUndo／Redo
+
+Editor viewportでは、Nodeを黄色、Pointをシアンのハンドルとして表示します。ハンドルをクリックして選択し、移動Widgetでドラッグします。
+
+Node移動ではNode位置を変更します。Point移動ではSegment上の開始Nodeと終了Nodeを結ぶ方向へ移動量を投影し、PointのAlphaを更新します。移動開始時に専用のEditor transactionを作成し、ActorとData AssetをModifyします。
+
+1回のドラッグを1回のUndo単位として扱います。Undo／Redo後はコースを再生成し、Data AssetをDirtyとして保存対象にします。
+
+## 検証状況と既知の制限
+
+このリポジトリの実装静的検証は行っています。UE5.9の実機がないため、次の項目は実プロジェクトで確認が必要です。
+
+- UnrealHeaderTool（UHT）
+- UnrealBuildTool（UBT）による実コンパイル
+- UE EditorでのVisualizer操作
+- Node／Point移動のUndo／Redo
+- 実Landscapeへのheightmap書き込みとEdit Layer合成
+- Landscapeアセットの保存と再起動後の復元
+- PCG Graphの実生成、World Partitionストリーミング、HLOD
+- 交差点の急角度、極端に短いSegment、異なる高さの組み合わせ
+- 複雑な断面Meshのインポート結果
+
+Fence横桟、Fence柱ごとの個別Collision、標識・反射ポールなどの離散付属物、交差点専用の車線マーキング、多層立体交差は対象外です。Fenceは柱配置のみを提供します。
+
+## ライセンスと開発方針
+
+本プラグインはUE5.9のEditorワークフローを中心に開発しています。生成済みメッシュとLandscapeを保存する前に、プロジェクトのバックアップとGit管理を行ってください。変更を加えた場合は、UE5.9のC++ Editorターゲットでビルドし、道路、付属物、Landscape、PCG、Undo／Redoを順番に確認してください。

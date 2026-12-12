@@ -86,6 +86,12 @@ public:
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Course|Editing")
     bool bShowEditorHandles = true;
 
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Course|Junctions")
+    bool bTrimRoadEdgesAtJunctions = true;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Course|Junctions", meta=(ClampMin="0.0"))
+    float JunctionRoadTrimDistance = 150.0f;
+
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Course|Accessories|Profile Library")
     TArray<TObjectPtr<UStaticMesh>> SectionShapeLibrary;
 
