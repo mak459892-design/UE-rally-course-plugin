@@ -305,6 +305,7 @@ void ARallyCourseActor::RebuildLandscapeHeightmap()
             const UStaticMesh* BoundaryMesh = bUsesFencePostMesh ? Accessory.PostMesh.Get() : Accessory.ImportedProfile.Get();
             float ProfileMinY = TNumericLimits<float>::Max();
             float ProfileMaxY = TNumericLimits<float>::Lowest();
+            float ProfileMinZ = TNumericLimits<float>::Max();
             float ProfileMaxZ = TNumericLimits<float>::Lowest();
             bool bHasProfileBounds = false;
             TArray<FVector> BoundaryProfileVertices;
@@ -320,6 +321,7 @@ void ARallyCourseActor::RebuildLandscapeHeightmap()
                         BoundaryProfileVertices.Add(Vertex);
                         ProfileMinY = FMath::Min(ProfileMinY, Vertex.Y);
                         ProfileMaxY = FMath::Max(ProfileMaxY, Vertex.Y);
+                        ProfileMinZ = FMath::Min(ProfileMinZ, Vertex.Z);
                         ProfileMaxZ = FMath::Max(ProfileMaxZ, Vertex.Z);
                         bHasProfileBounds = true;
                     }
@@ -329,26 +331,54 @@ void ARallyCourseActor::RebuildLandscapeHeightmap()
             {
                 ProfileMinY = 0.0f;
                 ProfileMaxY = 0.0f;
+                ProfileMinZ = 0.0f;
                 ProfileMaxZ = 0.0f;
             }
 
             const int32 SideSign = Accessory.Side < 0 ? -1 : 1;
             const float EffectiveScaleX = FMath::Max(0.01f, FMath::Abs(Accessory.Scale.X));
             const float EffectiveScaleY = FMath::Max(0.01f, FMath::Abs(Accessory.Scale.Y));
+            // Profile.Y is multiplied by SideSign in ProfileVertexAt. Therefore the
+            // largest profile Y is the physical outer edge on both road sides.
             const float OuterProfileY = ProfileMaxY;
+            const float InnerProfileY = ProfileMinY;
             const float OuterProfileTolerance = FMath::Max(0.1f, (ProfileMaxY - ProfileMinY) * 0.01f);
             float OuterProfileTopZ = ProfileMaxZ;
+            float OuterProfileBottomZ = ProfileMinZ;
+            float InnerProfileTopZ = ProfileMaxZ;
+            bool bHasOuterProfileBoundary = false;
+            bool bHasInnerProfileBoundary = false;
             if (BoundaryProfileVertices.Num() > 0)
             {
                 OuterProfileTopZ = TNumericLimits<float>::Lowest();
+                OuterProfileBottomZ = TNumericLimits<float>::Max();
+                InnerProfileTopZ = TNumericLimits<float>::Lowest();
                 for (const FVector& Vertex : BoundaryProfileVertices)
                 {
                     if (FMath::Abs(Vertex.Y - OuterProfileY) <= OuterProfileTolerance)
                     {
                         OuterProfileTopZ = FMath::Max(OuterProfileTopZ, Vertex.Z);
+                        OuterProfileBottomZ = FMath::Min(OuterProfileBottomZ, Vertex.Z);
+                        bHasOuterProfileBoundary = true;
+                    }
+                    if (FMath::Abs(Vertex.Y - InnerProfileY) <= OuterProfileTolerance)
+                    {
+                        InnerProfileTopZ = FMath::Max(InnerProfileTopZ, Vertex.Z);
+                        bHasInnerProfileBoundary = true;
                     }
                 }
-                if (OuterProfileTopZ == TNumericLimits<float>::Lowest()) OuterProfileTopZ = ProfileMaxZ;
+                if (!bHasOuterProfileBoundary)
+                {
+                    OuterProfileTopZ = ProfileMaxZ;
+                    OuterProfileBottomZ = ProfileMinZ;
+                }
+                if (!bHasInnerProfileBoundary) InnerProfileTopZ = ProfileMaxZ;
+            }
+            const bool bIsRetainingWall = Accessory.Category == ERallyAccessoryCategory::RetainingWall;
+            if (bIsRetainingWall && (!bHasOuterProfileBoundary || !bHasInnerProfileBoundary))
+            {
+                UE_LOG(LogTemp, Warning, TEXT("RallyCourse: RetainingWall profile has no resolvable inner/outer boundary at Y extremes; Landscape boundary was skipped."));
+                continue;
             }
             const float StartDistance = EstimateSegmentDistance(Segment, Accessory.StartAlpha);
             const float EndDistance = EstimateSegmentDistance(Segment, Accessory.EndAlpha);
@@ -358,6 +388,9 @@ void ARallyCourseActor::RebuildLandscapeHeightmap()
             FVector2D PreviousBoundaryXY = FVector2D::ZeroVector;
             float PreviousBoundaryWorldZ = 0.0f;
             bool bHasPreviousBoundary = false;
+            FVector2D PreviousInnerBoundaryXY = FVector2D::ZeroVector;
+            float PreviousInnerBoundaryWorldZ = 0.0f;
+            bool bHasPreviousInnerBoundary = false;
             for (int32 SampleIndex = 0; SampleIndex <= BoundarySamples; ++SampleIndex)
             {
                 const float Alpha = FMath::Lerp(Accessory.StartAlpha, Accessory.EndAlpha, static_cast<float>(SampleIndex) / BoundarySamples);
@@ -368,6 +401,7 @@ void ARallyCourseActor::RebuildLandscapeHeightmap()
                 const FVector BankedRight = FQuat(Forward, FMath::DegreesToRadians(Settings.BankAngle)).RotateVector(Right).GetSafeNormal();
                 const FVector SurfaceUp = FVector::CrossProduct(Forward, BankedRight).GetSafeNormal();
                 const float EdgeOffset = static_cast<float>(SideSign) * (HalfWidth + Accessory.RoadEdgeOffset + OuterProfileY * EffectiveScaleX);
+                const float InnerEdgeOffset = static_cast<float>(SideSign) * (HalfWidth + Accessory.RoadEdgeOffset + InnerProfileY * EffectiveScaleX);
                 const float AlphaDistance = EstimateSegmentDistance(Segment, Alpha);
                 float EndSlopeFactor = 1.0f;
                 if (Accessory.Category == ERallyAccessoryCategory::RetainingWall && EffectiveEndSlopeLength > KINDA_SMALL_NUMBER)
@@ -376,13 +410,17 @@ void ARallyCourseActor::RebuildLandscapeHeightmap()
                         FMath::Max(0.0f, AlphaDistance - StartDistance) / EffectiveEndSlopeLength,
                         FMath::Max(0.0f, EndDistance - AlphaDistance) / EffectiveEndSlopeLength));
                 }
+                const bool bConnectRetainingWallBottom = bIsRetainingWall &&
+                    (Accessory.HeightOffset < 0.0f || Accessory.HeightOffset + OuterProfileBottomZ * EffectiveScaleY < 0.0f);
+                const float RetainingWallTopBoundaryZ = bConnectRetainingWallBottom ? InnerProfileTopZ : OuterProfileTopZ;
                 const float AccessoryTopOffset = bUsesFencePostMesh
                     ? Accessory.HeightOffset + FMath::Max(1.0f, Accessory.PostHeight) * EffectiveScaleY
                     : Accessory.Category == ERallyAccessoryCategory::RetainingWall
-                    ? (Accessory.HeightOffset + OuterProfileTopZ * EffectiveScaleY) * EndSlopeFactor
+                    ? (Accessory.HeightOffset + RetainingWallTopBoundaryZ * EffectiveScaleY) * EndSlopeFactor
                     : (Accessory.Category == ERallyAccessoryCategory::Sidewalk || Accessory.Category == ERallyAccessoryCategory::Curb || Accessory.Category == ERallyAccessoryCategory::GuardRail
                         ? Accessory.HeightOffset + OuterProfileTopZ * EffectiveScaleY : Accessory.HeightOffset);
-                const FVector BoundaryWorldLocation = Location + BankedRight * EdgeOffset + SurfaceUp * AccessoryTopOffset;
+                const float RetainingWallBottomOffset = (Accessory.HeightOffset + OuterProfileBottomZ * EffectiveScaleY) * EndSlopeFactor;
+                const FVector BoundaryWorldLocation = Location + BankedRight * EdgeOffset + SurfaceUp * (bConnectRetainingWallBottom ? RetainingWallBottomOffset : AccessoryTopOffset);
                 const FVector LocalLocation = WorldToLandscape.TransformPosition(BoundaryWorldLocation);
                 Samples.Add({ LocalLocation, BoundaryWorldLocation.Z, true });
                 const FVector2D BoundaryXY(LocalLocation.X, LocalLocation.Y);
@@ -394,6 +432,25 @@ void ARallyCourseActor::RebuildLandscapeHeightmap()
                 PreviousBoundaryWorldZ = BoundaryWorldLocation.Z;
                 bHasPreviousBoundary = true;
                 RoadBounds += FVector2D(LocalLocation.X, LocalLocation.Y);
+                if (bConnectRetainingWallBottom)
+                {
+                    const FVector InnerBoundaryWorldLocation = Location + BankedRight * InnerEdgeOffset + SurfaceUp * AccessoryTopOffset;
+                    const FVector InnerLocalLocation = WorldToLandscape.TransformPosition(InnerBoundaryWorldLocation);
+                    Samples.Add({ InnerLocalLocation, InnerBoundaryWorldLocation.Z, true });
+                    const FVector2D InnerBoundaryXY(InnerLocalLocation.X, InnerLocalLocation.Y);
+                    if (bHasPreviousInnerBoundary)
+                    {
+                        AccessoryBoundaryLines.Add({ PreviousInnerBoundaryXY, InnerBoundaryXY, PreviousInnerBoundaryWorldZ, InnerBoundaryWorldLocation.Z });
+                    }
+                    PreviousInnerBoundaryXY = InnerBoundaryXY;
+                    PreviousInnerBoundaryWorldZ = InnerBoundaryWorldLocation.Z;
+                    bHasPreviousInnerBoundary = true;
+                    RoadBounds += FVector2D(InnerLocalLocation.X, InnerLocalLocation.Y);
+                    if (SampleIndex == 0 || SampleIndex == BoundarySamples)
+                    {
+                        AccessoryBoundaryLines.Add({ BoundaryXY, InnerBoundaryXY, BoundaryWorldLocation.Z, InnerBoundaryWorldLocation.Z });
+                    }
+                }
             }
         }
     }
@@ -556,7 +613,7 @@ void ARallyCourseActor::RebuildLandscapeHeightmap()
                 const float CutLocalZ = (FMath::Min(CurrentWorldZ, TargetWorldZ) - BaseWorldZ) / WorldZPerLandscapeLocalZ;
                 NewLocalZ = FMath::Lerp(CurrentLocalZ, CutLocalZ, CutFalloff);
             }
-            if (bNearestIsExactBoundary && CurrentWorldZ < TargetWorldZ)
+            if (bEnableLandscapeFill && bNearestIsExactBoundary && CurrentWorldZ < TargetWorldZ)
             {
                 NewLocalZ = TargetLocalZ;
             }
