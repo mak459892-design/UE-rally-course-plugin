@@ -7,7 +7,11 @@ public class RallyCourseEditorRuntime : ModuleRules
         PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
         PublicDependencyModuleNames.AddRange(new[]
         {
-            "Core", "CoreUObject", "Engine", "ProceduralMeshComponent", "PCG"
+            "Core", "CoreUObject", "Engine", "ProceduralMeshComponent", "PCG", "Landscape"
         });
+        if (Target.bBuildEditor)
+        {
+            PrivateDependencyModuleNames.Add("UnrealEd");
+        }
     }
 }

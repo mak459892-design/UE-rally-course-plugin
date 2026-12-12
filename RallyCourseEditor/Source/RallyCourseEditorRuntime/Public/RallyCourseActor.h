@@ -12,6 +12,7 @@
 class UPhysicalMaterial;
 class UPCGGraph;
 class UPCGComponent;
+class ALandscape;
 
 UCLASS(BlueprintType)
 class RALLYCOURSEEDITORRUNTIME_API ARallyCourseActor : public AActor
@@ -75,6 +76,42 @@ public:
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Course|OpenWorld|PCG")
     FName EnvironmentHLODLayerLabel = TEXT("RallyEnvironmentHLOD");
 
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Course|OpenWorld|Landscape")
+    TObjectPtr<ALandscape> TargetLandscape;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Course|OpenWorld|Landscape", meta=(ClampMin="0.0"))
+    float LandscapeRoadCutDepth = 25.0f;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Course|OpenWorld|Landscape", meta=(ClampMin="0.0"))
+    float LandscapeCutWidth = 1200.0f;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Course|OpenWorld|Landscape", meta=(ClampMin="0.0"))
+    float LandscapeBlendWidth = 600.0f;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Course|OpenWorld|Landscape", meta=(ClampMin="1"))
+    int32 LandscapeMaxEditedVertices = 4000000;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Course|OpenWorld|Landscape")
+    TObjectPtr<ALandscape> LandscapeCutBaselineLandscape;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Course|OpenWorld|Landscape")
+    int32 LandscapeCutBaselineMinX = 0;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Course|OpenWorld|Landscape")
+    int32 LandscapeCutBaselineMinY = 0;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Course|OpenWorld|Landscape")
+    int32 LandscapeCutBaselineMaxX = -1;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Course|OpenWorld|Landscape")
+    int32 LandscapeCutBaselineMaxY = -1;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Course|OpenWorld|Landscape")
+    TArray<uint16> LandscapeCutBaselineHeightData;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Course|OpenWorld|Landscape")
+    TArray<uint16> LandscapeCutAppliedHeightData;
+
     UFUNCTION(CallInEditor, BlueprintCallable, Category="Course|Generation")
     void RebuildCourse();
 
@@ -92,6 +129,9 @@ public:
 
     UFUNCTION(CallInEditor, BlueprintCallable, Category="Course|OpenWorld|PCG")
     void ClearEnvironment();
+
+    UFUNCTION(CallInEditor, BlueprintCallable, Category="Course|OpenWorld|Landscape")
+    void RebuildLandscapeHeightmap();
 
     UFUNCTION(BlueprintCallable, Category="Course|Editing")
     FGuid AddNode(const FVector& WorldLocation);

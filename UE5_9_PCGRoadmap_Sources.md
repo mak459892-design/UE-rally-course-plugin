@@ -23,3 +23,18 @@ Epic公式World Partition資料では、大規模ワールドを単一の永続L
 2. UE5.9実Engine上でupluginのEngineVersion、Build.cs依存、ProceduralMesh API、Editor APIを検証して移行する。
 3. UE5.9のPCG FrameworkとWorld Partition Data Layer/HLOD連携を使い、道路周辺の植生・岩・小物を生成する。
 4. Landscape生成・編集はPCG散布とは別系統として設計し、Landscape/heightmap入力、道路沿いマスク、World Partitionストリーミングを追加する。
+
+## Landscape heightmap / road cutting API調査
+
+追加確認日: 2026-12-12
+
+- Landscape Technical Guide: https://dev.epicgames.com/documentation/en-us/unreal-engine/landscape-technical-guide-in-unreal-engine
+- UE5.9 `FHeightmapAccessor` API例: https://gist.github.com/sengchor/3712fdbe54ee8de29b0409d11e0ee267
+- UE5.9 `ULandscapeInfo::ModifyObject`: https://dev.epicgames.com/documentation/en-us/unreal-engine/API/Runtime/Landscape/ULandscapeInfo/ModifyObject
+
+確認事項:
+
+- Landscape heightmapは16-bit値で保持され、LandscapeのZ scaleによりワールド高さへ変換される。公式Technical Guideでは有効なheightmapサイズはLandscape Componentのquads/sectionsに依存し、16-bit grayscale PNG/R16/RAWを扱えると説明されている。
+- Editor C++では`ULandscapeInfo`と`FHeightmapAccessor<false>`を使い、`GetDataFast(MinX, MinY, MaxX, MaxY, Data)`、`SetData(...)`、`Flush()`でheightmap範囲を取得・変更できる実装例がある。
+- 本プラグインは`LandscapeEditLayers`を暗黙変更せず、非レイヤーLandscapeだけを対象とする安全側の方針。Landscapeローカル座標へ変換し、X/YのLandscape scaleを使ってグリッド範囲・ワールド距離を計算する。
+- Landscape変更は`FScopedTransaction`とActor/Landscapeの`Modify()`を使用する。UE5.9実Engineがないためheightmap texture/Component単位のUndo挙動は実機検証が必要。

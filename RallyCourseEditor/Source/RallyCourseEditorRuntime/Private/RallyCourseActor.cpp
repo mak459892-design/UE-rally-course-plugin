@@ -4,6 +4,12 @@
 #include "StaticMeshResources.h"
 #include "PCGComponent.h"
 #include "PCGGraph.h"
+#if WITH_EDITOR
+#include "Landscape.h"
+#include "LandscapeInfo.h"
+#include "LandscapeEdit.h"
+#include "ScopedTransaction.h"
+#endif
 
 namespace RallyCoursePrivate
 {
@@ -213,6 +219,182 @@ void ARallyCourseActor::BuildEnvironmentPCG()
     EnvironmentPCGComponent->RegisterComponent();
     EnvironmentPCGComponent->SetGraph(EnvironmentPCGGraph);
     EnvironmentPCGComponent->Generate();
+}
+
+void ARallyCourseActor::RebuildLandscapeHeightmap()
+{
+#if WITH_EDITOR
+    if (!TargetLandscape || !CourseData)
+    {
+        UE_LOG(LogTemp, Warning, TEXT("RallyCourse: Landscape target and CourseData are required for heightmap cutting."));
+        return;
+    }
+    if (TargetLandscape->bCanHaveLayersContent)
+    {
+        UE_LOG(LogTemp, Warning, TEXT("RallyCourse: layered Landscape editing is not changed implicitly; select a non-layered target or apply the cut through a Landscape edit layer."));
+        return;
+    }
+
+    ULandscapeInfo* LandscapeInfo = TargetLandscape->GetLandscapeInfo();
+    if (!LandscapeInfo) return;
+    FIntRect LandscapeExtent;
+    if (!LandscapeInfo->GetLandscapeExtent(LandscapeExtent)) return;
+
+    struct FRoadHeightSample
+    {
+        FVector LandscapeLocalLocation = FVector::ZeroVector;
+        float WorldSurfaceZ = 0.0f;
+    };
+    const FTransform LandscapeTransform = TargetLandscape->GetActorTransform();
+    const FTransform WorldToLandscape = LandscapeTransform.Inverse();
+    TArray<FRoadHeightSample> Samples;
+    const int32 SamplesPerSegmentForLandscape = FMath::Max(8, SamplesPerSegment * 4);
+    FBox2D RoadBounds(EForceInit::ForceInit);
+    for (const FRallyCourseSegment& Segment : CourseData->Segments)
+    {
+        for (int32 SampleIndex = 0; SampleIndex <= SamplesPerSegmentForLandscape; ++SampleIndex)
+        {
+            const float Alpha = static_cast<float>(SampleIndex) / SamplesPerSegmentForLandscape;
+            FVector Location, Forward, Right;
+            if (!GetSegmentFrame(Segment, Alpha, Location, Forward, Right)) continue;
+            const FRallyRoadSettings Settings = EvaluateSettings(Segment, Alpha);
+            const FVector BankedRight = FQuat(Forward, FMath::DegreesToRadians(Settings.BankAngle)).RotateVector(Right).GetSafeNormal();
+            const FVector SurfaceUp = FVector::CrossProduct(Forward, BankedRight).GetSafeNormal();
+            const float HalfWidth = FMath::Max(1.0f, Settings.Width * 0.5f);
+            for (int32 CrossIndex = 0; CrossIndex <= 4; ++CrossIndex)
+            {
+                const float LateralNormalized = static_cast<float>(CrossIndex) / 4.0f * 2.0f - 1.0f;
+                const float LateralDistance = LateralNormalized * HalfWidth;
+                const float Crown = RallyCoursePrivate::CrownOffset(Settings.Crown, LateralNormalized, LateralDistance);
+                const FVector SurfaceLocation = Location + BankedRight * LateralDistance + SurfaceUp * Crown;
+                const FVector LocalLocation = WorldToLandscape.TransformPosition(SurfaceLocation);
+                Samples.Add({ LocalLocation, SurfaceLocation.Z });
+                RoadBounds += FVector2D(LocalLocation.X, LocalLocation.Y);
+            }
+        }
+    }
+    if (Samples.Num() == 0 || !RoadBounds.IsValid) return;
+
+    const FVector LandscapeScale = LandscapeTransform.GetScale3D();
+    const float GridScaleX = FMath::Max(KINDA_SMALL_NUMBER, FMath::Abs(LandscapeScale.X));
+    const float GridScaleY = FMath::Max(KINDA_SMALL_NUMBER, FMath::Abs(LandscapeScale.Y));
+    const float GridCutWidthX = FMath::Max(0.0f, LandscapeCutWidth) / GridScaleX;
+    const float GridCutWidthY = FMath::Max(0.0f, LandscapeCutWidth) / GridScaleY;
+    const float GridBlendWidthX = FMath::Max(0.0f, LandscapeBlendWidth) / GridScaleX;
+    const float GridBlendWidthY = FMath::Max(0.0f, LandscapeBlendWidth) / GridScaleY;
+    const FVector2D MinLocal = RoadBounds.Min - FVector2D(GridCutWidthX + GridBlendWidthX + 1.0f, GridCutWidthY + GridBlendWidthY + 1.0f);
+    const FVector2D MaxLocal = RoadBounds.Max + FVector2D(GridCutWidthX + GridBlendWidthX + 1.0f, GridCutWidthY + GridBlendWidthY + 1.0f);
+    const int32 MinX = FMath::Clamp(FMath::FloorToInt(MinLocal.X), LandscapeExtent.Min.X, LandscapeExtent.Max.X);
+    const int32 MinY = FMath::Clamp(FMath::FloorToInt(MinLocal.Y), LandscapeExtent.Min.Y, LandscapeExtent.Max.Y);
+    const int32 MaxX = FMath::Clamp(FMath::CeilToInt(MaxLocal.X), LandscapeExtent.Min.X, LandscapeExtent.Max.X);
+    const int32 MaxY = FMath::Clamp(FMath::CeilToInt(MaxLocal.Y), LandscapeExtent.Min.Y, LandscapeExtent.Max.Y);
+    if (MinX > MaxX || MinY > MaxY) return;
+
+    const int64 EditedVertexCount = static_cast<int64>(MaxX - MinX + 1) * static_cast<int64>(MaxY - MinY + 1);
+    if (EditedVertexCount > FMath::Max<int32>(1, LandscapeMaxEditedVertices))
+    {
+        UE_LOG(LogTemp, Warning, TEXT("RallyCourse: Landscape cut skipped because the requested edit range contains %lld vertices; reduce the cut range or increase LandscapeMaxEditedVertices."), EditedVertexCount);
+        return;
+    }
+    const float WorldZPerLandscapeLocalZ = LandscapeTransform.TransformVector(FVector::UpVector).Z;
+    if (FMath::IsNearlyZero(WorldZPerLandscapeLocalZ))
+    {
+        UE_LOG(LogTemp, Warning, TEXT("RallyCourse: Landscape cut skipped because the transform cannot map local height to world Z."));
+        return;
+    }
+
+    FScopedTransaction Transaction(NSLOCTEXT("RallyCourse", "CutLandscape", "Cut Rally Course Into Landscape"));
+    Modify();
+    TargetLandscape->Modify();
+    LandscapeInfo->ModifyObject();
+    if (LandscapeCutBaselineLandscape == TargetLandscape && LandscapeCutBaselineHeightData.Num() > 0)
+    {
+        const int32 BaselineWidth = LandscapeCutBaselineMaxX - LandscapeCutBaselineMinX + 1;
+        const int32 BaselineHeight = LandscapeCutBaselineMaxY - LandscapeCutBaselineMinY + 1;
+        const int64 BaselineVertexCount = static_cast<int64>(BaselineWidth) * static_cast<int64>(BaselineHeight);
+        if (BaselineWidth > 0 && BaselineHeight > 0 && BaselineVertexCount <= static_cast<int64>(TNumericLimits<int32>::Max()) && LandscapeCutBaselineHeightData.Num() == BaselineVertexCount && LandscapeCutAppliedHeightData.Num() == LandscapeCutBaselineHeightData.Num())
+        {
+            TArray<uint16> CurrentAppliedHeightData;
+            CurrentAppliedHeightData.SetNumUninitialized(LandscapeCutBaselineHeightData.Num());
+            FHeightmapAccessor<false> CurrentAccessor(LandscapeInfo);
+            CurrentAccessor.GetDataFast(LandscapeCutBaselineMinX, LandscapeCutBaselineMinY, LandscapeCutBaselineMaxX, LandscapeCutBaselineMaxY, CurrentAppliedHeightData.GetData());
+            if (CurrentAppliedHeightData == LandscapeCutAppliedHeightData)
+            {
+                FHeightmapAccessor<false> RestoreAccessor(LandscapeInfo);
+                RestoreAccessor.SetData(LandscapeCutBaselineMinX, LandscapeCutBaselineMinY, LandscapeCutBaselineMaxX, LandscapeCutBaselineMaxY, LandscapeCutBaselineHeightData.GetData());
+                RestoreAccessor.Flush();
+            }
+            else
+            {
+                const bool bRequestedRangeChanged = LandscapeCutBaselineMinX != MinX || LandscapeCutBaselineMinY != MinY ||
+                    LandscapeCutBaselineMaxX != MaxX || LandscapeCutBaselineMaxY != MaxY;
+                if (bRequestedRangeChanged)
+                {
+                    UE_LOG(LogTemp, Warning, TEXT("RallyCourse: Landscape was edited externally and the requested cut range changed; refusing to rebuild so the previous cut remains tracked."));
+                    return;
+                }
+                UE_LOG(LogTemp, Warning, TEXT("RallyCourse: Landscape changed outside the previous cut; preserving the current edit as the new baseline."));
+            }
+        }
+    }
+
+    const int32 Width = MaxX - MinX + 1;
+    const int32 Height = MaxY - MinY + 1;
+    TArray<uint16> HeightData;
+    HeightData.SetNumUninitialized(Width * Height);
+    FHeightmapAccessor<false> HeightmapAccessor(LandscapeInfo);
+    HeightmapAccessor.GetDataFast(MinX, MinY, MaxX, MaxY, HeightData.GetData());
+    LandscapeCutBaselineLandscape = TargetLandscape;
+    LandscapeCutBaselineMinX = MinX;
+    LandscapeCutBaselineMinY = MinY;
+    LandscapeCutBaselineMaxX = MaxX;
+    LandscapeCutBaselineMaxY = MaxY;
+    LandscapeCutBaselineHeightData = HeightData;
+
+    const float InnerWidth = FMath::Max(0.0f, LandscapeCutWidth);
+    const float BlendWidth = FMath::Max(0.0f, LandscapeBlendWidth);
+    for (int32 Y = 0; Y < Height; ++Y)
+    {
+        for (int32 X = 0; X < Width; ++X)
+        {
+            const FVector2D LandscapeLocalXY(static_cast<float>(MinX + X), static_cast<float>(MinY + Y));
+            float NearestDistance = TNumericLimits<float>::Max();
+            float NearestRoadWorldZ = 0.0f;
+            for (const FRoadHeightSample& Sample : Samples)
+            {
+                const float DeltaX = (LandscapeLocalXY.X - Sample.LandscapeLocalLocation.X) * GridScaleX;
+                const float DeltaY = (LandscapeLocalXY.Y - Sample.LandscapeLocalLocation.Y) * GridScaleY;
+                const float Distance = FMath::Sqrt(DeltaX * DeltaX + DeltaY * DeltaY);
+                if (Distance < NearestDistance)
+                {
+                    NearestDistance = Distance;
+                    NearestRoadWorldZ = Sample.WorldSurfaceZ;
+                }
+            }
+            const float CutStart = InnerWidth;
+            const float CutEnd = CutStart + BlendWidth;
+            if (NearestDistance > CutEnd) continue;
+            const float Falloff = BlendWidth > KINDA_SMALL_NUMBER
+                ? FMath::SmoothStep(1.0f, 0.0f, FMath::Clamp((NearestDistance - CutStart) / BlendWidth, 0.0f, 1.0f))
+                : 1.0f;
+            const int32 DataIndex = X + Y * Width;
+            const float CurrentLocalZ = (static_cast<float>(HeightData[DataIndex]) - 32768.0f) / 128.0f;
+            const FVector LocalBasePosition(LandscapeLocalXY.X, LandscapeLocalXY.Y, 0.0f);
+            const float CurrentWorldZ = LandscapeTransform.TransformPosition(FVector(LandscapeLocalXY.X, LandscapeLocalXY.Y, CurrentLocalZ)).Z;
+            const float TargetWorldZ = NearestRoadWorldZ - FMath::Max(0.0f, LandscapeRoadCutDepth);
+            const float CutWorldZ = FMath::Min(CurrentWorldZ, TargetWorldZ);
+            const float CutLocalZ = (CutWorldZ - LandscapeTransform.TransformPosition(LocalBasePosition).Z) / WorldZPerLandscapeLocalZ;
+            const float NewLocalZ = FMath::Lerp(CurrentLocalZ, CutLocalZ, Falloff);
+            HeightData[DataIndex] = static_cast<uint16>(FMath::Clamp(FMath::RoundToInt(32768.0f + NewLocalZ * 128.0f), 0, 65535));
+        }
+    }
+    HeightmapAccessor.SetData(MinX, MinY, MaxX, MaxY, HeightData.GetData());
+    HeightmapAccessor.Flush();
+    LandscapeCutAppliedHeightData = HeightData;
+    TargetLandscape->MarkPackageDirty();
+#else
+    UE_LOG(LogTemp, Warning, TEXT("RallyCourse: Landscape heightmap editing is available only in an Editor build."));
+#endif
 }
 
 void ARallyCourseActor::UpdateAutoTangents()
