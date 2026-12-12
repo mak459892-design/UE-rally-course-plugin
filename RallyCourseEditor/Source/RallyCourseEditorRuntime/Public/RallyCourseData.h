@@ -289,6 +289,9 @@ public:
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Course")
     FName CourseName = TEXT("New Rally Course");
 
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Course|Traversal")
+    FGuid TraversalStartSegmentId;
+
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Course")
     TArray<FRallyCourseNode> Nodes;
 

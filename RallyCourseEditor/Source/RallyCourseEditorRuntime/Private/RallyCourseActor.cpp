@@ -117,6 +117,7 @@ void ARallyCourseActor::RebuildRoadOnly()
 {
     RebuildSplineFromNodes();
     BuildRoadMesh();
+    BuildSegmentCollisionMeshes();
     ApplyGeneratedPhysicalMaterial();
 }
 
@@ -398,45 +399,62 @@ TArray<int32> ARallyCourseActor::GetOrderedSegmentIndices() const
     TArray<int32> Ordered;
     if (!CourseData) return Ordered;
 
-    TSet<int32> Remaining;
+    TArray<int32> Remaining;
     for (int32 Index = 0; Index < CourseData->Segments.Num(); ++Index) Remaining.Add(Index);
+    Remaining.Sort([this](int32 A, int32 B)
+    {
+        const FString AId = CourseData->Segments[A].Id.ToString(EGuidFormats::Digits);
+        const FString BId = CourseData->Segments[B].Id.ToString(EGuidFormats::Digits);
+        return AId == BId ? A < B : AId < BId;
+    });
+
+    auto FindSegmentIndexById = [this](const FGuid& SegmentId) -> int32
+    {
+        return CourseData->Segments.IndexOfByPredicate([&SegmentId](const FRallyCourseSegment& Segment)
+        {
+            return Segment.Id == SegmentId;
+        });
+    };
+
+    int32 CurrentIndex = FindSegmentIndexById(CourseData->TraversalStartSegmentId);
+    if (CurrentIndex == INDEX_NONE || !Remaining.Contains(CurrentIndex)) CurrentIndex = INDEX_NONE;
 
     while (Remaining.Num() > 0)
     {
-        int32 CurrentIndex = INDEX_NONE;
-        for (const int32 CandidateIndex : Remaining)
+        if (CurrentIndex == INDEX_NONE)
         {
-            const FGuid CandidateStart = CourseData->Segments[CandidateIndex].StartNodeId;
-            bool bHasIncoming = false;
-            for (const int32 OtherIndex : Remaining)
-            {
-                if (OtherIndex != CandidateIndex && CourseData->Segments[OtherIndex].EndNodeId == CandidateStart)
-                {
-                    bHasIncoming = true;
-                    break;
-                }
-            }
-            if (!bHasIncoming)
-            {
-                CurrentIndex = CandidateIndex;
-                break;
-            }
-        }
-        if (CurrentIndex == INDEX_NONE) CurrentIndex = *Remaining.CreateConstIterator();
-
-        while (CurrentIndex != INDEX_NONE && Remaining.Contains(CurrentIndex))
-        {
-            Ordered.Add(CurrentIndex);
-            Remaining.Remove(CurrentIndex);
-            const FGuid EndNodeId = CourseData->Segments[CurrentIndex].EndNodeId;
-            CurrentIndex = INDEX_NONE;
             for (const int32 CandidateIndex : Remaining)
             {
-                if (CourseData->Segments[CandidateIndex].StartNodeId == EndNodeId)
+                const FGuid CandidateStart = CourseData->Segments[CandidateIndex].StartNodeId;
+                const bool bHasIncoming = Remaining.ContainsByPredicate([this, CandidateIndex, CandidateStart](int32 OtherIndex)
+                {
+                    return OtherIndex != CandidateIndex && CourseData->Segments[OtherIndex].EndNodeId == CandidateStart;
+                });
+                if (!bHasIncoming)
                 {
                     CurrentIndex = CandidateIndex;
                     break;
                 }
+            }
+            if (CurrentIndex == INDEX_NONE) CurrentIndex = Remaining[0];
+        }
+
+        if (!Remaining.Contains(CurrentIndex))
+        {
+            CurrentIndex = INDEX_NONE;
+            continue;
+        }
+
+        Ordered.Add(CurrentIndex);
+        Remaining.Remove(CurrentIndex);
+        const FGuid EndNodeId = CourseData->Segments[CurrentIndex].EndNodeId;
+        CurrentIndex = INDEX_NONE;
+        for (const int32 CandidateIndex : Remaining)
+        {
+            if (CourseData->Segments[CandidateIndex].StartNodeId == EndNodeId)
+            {
+                CurrentIndex = CandidateIndex;
+                break;
             }
         }
     }
@@ -466,7 +484,7 @@ void ARallyCourseActor::ApplyGeneratedPhysicalMaterial()
     }
     GeneratedPhysicalMaterial->Friction = FMath::Clamp(AverageFriction, 0.0f, 4.0f);
     RoadMesh->SetPhysMaterialOverride(GeneratedPhysicalMaterial);
-    RoadMesh->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+    RoadMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 }
 
 float ARallyCourseActor::GetFrictionAtSegmentAlpha(const FGuid& SegmentId, float Alpha) const
@@ -539,6 +557,85 @@ void ARallyCourseActor::BuildRoadMesh()
         DistanceBeforeSegment += SegmentLength;
     }
     if (Vertices.Num() > 0) RoadMesh->CreateMeshSection(0, Vertices, Indices, Normals, UV0, {}, {}, true);
+}
+
+void ARallyCourseActor::BuildSegmentCollisionMeshes()
+{
+    RoadMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    for (UProceduralMeshComponent* CollisionMesh : SegmentCollisionMeshes)
+    {
+        if (CollisionMesh) CollisionMesh->DestroyComponent();
+    }
+    SegmentCollisionMeshes.Reset();
+    if (!CourseData) return;
+
+    constexpr int32 CrossSectionSamples = 8;
+    const int32 Samples = FMath::Max(1, SamplesPerSegment);
+    const TArray<int32> OrderedSegments = GetOrderedSegmentIndices();
+    for (const int32 OrderedIndex : OrderedSegments)
+    {
+        const FRallyCourseSegment& Segment = CourseData->Segments[OrderedIndex];
+        UProceduralMeshComponent* CollisionMesh = NewObject<UProceduralMeshComponent>(this);
+        CollisionMesh->SetupAttachment(Root);
+        CollisionMesh->RegisterComponent();
+        CollisionMesh->SetVisibility(false);
+        CollisionMesh->SetHiddenInGame(true);
+        CollisionMesh->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+
+        TArray<FVector> Vertices;
+        TArray<int32> Indices;
+        TArray<FVector> Normals;
+        TArray<FVector2D> UV0;
+        for (int32 i = 0; i <= Samples; ++i)
+        {
+            const float A = static_cast<float>(i) / Samples;
+            FVector Location, Forward, Right;
+            if (!GetSegmentFrame(Segment, A, Location, Forward, Right)) continue;
+            const FRallyRoadSettings Settings = EvaluateSettings(Segment, A);
+            const float HalfWidth = Settings.Width * 0.5f;
+            const float BankRadians = FMath::DegreesToRadians(Settings.BankAngle);
+            const FVector BankedRight = FQuat(Forward, BankRadians).RotateVector(Right).GetSafeNormal();
+            const FVector SurfaceUp = FVector::CrossProduct(Forward, BankedRight).GetSafeNormal();
+            for (int32 CrossIndex = 0; CrossIndex <= CrossSectionSamples; ++CrossIndex)
+            {
+                const float LateralNormalized = static_cast<float>(CrossIndex) / CrossSectionSamples * 2.0f - 1.0f;
+                const float LateralDistance = LateralNormalized * HalfWidth;
+                const float Crown = RallyCoursePrivate::CrownOffset(Settings.Crown, LateralNormalized, LateralDistance);
+                const float Roughness = FMath::PerlinNoise1D(EstimateSegmentDistance(Segment, A) * 0.02f + LateralNormalized * 3.0f) * Settings.Roughness * 10.0f;
+                const FVector WorldVertex = Location + BankedRight * LateralDistance + SurfaceUp * (Crown + Roughness);
+                Vertices.Add(RallyCoursePrivate::ToLocalPosition(CollisionMesh, WorldVertex));
+                Normals.Add(RallyCoursePrivate::ToLocalNormal(CollisionMesh, SurfaceUp));
+                UV0.Add(FVector2D(A, static_cast<float>(CrossIndex) / CrossSectionSamples));
+            }
+            if (i > 0)
+            {
+                const int32 PreviousRow = (i - 1) * (CrossSectionSamples + 1);
+                const int32 CurrentRow = i * (CrossSectionSamples + 1);
+                for (int32 CrossIndex = 0; CrossIndex < CrossSectionSamples; ++CrossIndex)
+                {
+                    const int32 V0 = PreviousRow + CrossIndex;
+                    const int32 V1 = PreviousRow + CrossIndex + 1;
+                    const int32 V2 = CurrentRow + CrossIndex;
+                    const int32 V3 = CurrentRow + CrossIndex + 1;
+                    Indices.Append({ V0, V2, V1, V1, V2, V3 });
+                }
+            }
+        }
+
+        if (Vertices.Num() > 0)
+        {
+            CollisionMesh->CreateMeshSection(0, Vertices, Indices, Normals, UV0, {}, {}, true);
+            float FrictionSum = 0.0f;
+            for (int32 SampleIndex = 0; SampleIndex <= 4; ++SampleIndex)
+            {
+                FrictionSum += EvaluateSettings(Segment, static_cast<float>(SampleIndex) / 4.0f).Friction;
+            }
+            UPhysicalMaterial* SegmentPhysicalMaterial = NewObject<UPhysicalMaterial>(CollisionMesh, NAME_None, RF_Transient);
+            SegmentPhysicalMaterial->Friction = FMath::Clamp(FrictionSum / 5.0f, 0.0f, 4.0f);
+            CollisionMesh->SetPhysMaterialOverride(SegmentPhysicalMaterial);
+            SegmentCollisionMeshes.Add(CollisionMesh);
+        }
+    }
 }
 
 void ARallyCourseActor::BuildLaneMesh()
@@ -753,10 +850,24 @@ void ARallyCourseActor::BuildAccessoryMesh()
                 const int32 A = static_cast<int32>(LOD.IndexBuffer.GetIndex(TriangleIndex));
                 const int32 B = static_cast<int32>(LOD.IndexBuffer.GetIndex(TriangleIndex + 1));
                 const int32 C = static_cast<int32>(LOD.IndexBuffer.GetIndex(TriangleIndex + 2));
+                const FVector TriangleA = ProfileVertexAt(A, Accessory.StartAlpha);
+                const FVector TriangleB = ProfileVertexAt(B, Accessory.StartAlpha);
+                const FVector TriangleC = ProfileVertexAt(C, Accessory.StartAlpha);
+                if (FVector::CrossProduct(TriangleB - TriangleA, TriangleC - TriangleA).SizeSquared() <= KINDA_SMALL_NUMBER)
+                {
+                    UE_LOG(LogTemp, Warning, TEXT("RallyCourse: degenerate accessory profile triangle skipped for '%s'."), *Accessory.ShapeName.ToString());
+                    continue;
+                }
                 ProfileTriangles.Add(FIntVector(A, B, C));
                 RegisterEdge(A, B);
                 RegisterEdge(B, C);
                 RegisterEdge(C, A);
+            }
+
+            if (ProfileTriangles.Num() == 0 || BoundaryEdges.Num() == 0)
+            {
+                UE_LOG(LogTemp, Warning, TEXT("RallyCourse: accessory profile '%s' has no valid open boundary."), *Accessory.ShapeName.ToString());
+                continue;
             }
 
             for (const TPair<uint64, FBoundaryEdge>& Edge : BoundaryEdges)

@@ -33,6 +33,9 @@ public:
     UPROPERTY(Transient, VisibleAnywhere, BlueprintReadOnly, Category="Course|Physics")
     TObjectPtr<UPhysicalMaterial> GeneratedPhysicalMaterial;
 
+    UPROPERTY(Transient, VisibleAnywhere, BlueprintReadOnly, Category="Course|Physics")
+    TArray<TObjectPtr<UProceduralMeshComponent>> SegmentCollisionMeshes;
+
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Course")
     TObjectPtr<URallyCourseData> CourseData;
 
@@ -76,6 +79,7 @@ private:
     void BuildRoadMesh();
     void BuildLaneMesh();
     void BuildAccessoryMesh();
+    void BuildSegmentCollisionMeshes();
     void ApplyGeneratedPhysicalMaterial();
     TArray<int32> GetOrderedSegmentIndices() const;
     bool GetSegmentFrame(const FRallyCourseSegment& Segment, float Alpha, FVector& OutLocation, FVector& OutForward, FVector& OutRight) const;
