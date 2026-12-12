@@ -416,6 +416,17 @@ TArray<int32> ARallyCourseActor::GetOrderedSegmentIndices() const
         });
     };
 
+    for (const FGuid& ExplicitSegmentId : CourseData->TraversalSegmentOrder)
+    {
+        const int32 ExplicitIndex = FindSegmentIndexById(ExplicitSegmentId);
+        if (ExplicitIndex != INDEX_NONE && Remaining.Contains(ExplicitIndex))
+        {
+            Ordered.Add(ExplicitIndex);
+            Remaining.Remove(ExplicitIndex);
+        }
+    }
+    if (Remaining.Num() == 0) return Ordered;
+
     int32 CurrentIndex = FindSegmentIndexById(CourseData->TraversalStartSegmentId);
     if (CurrentIndex == INDEX_NONE || !Remaining.Contains(CurrentIndex)) CurrentIndex = INDEX_NONE;
 
@@ -626,13 +637,26 @@ void ARallyCourseActor::BuildSegmentCollisionMeshes()
         {
             CollisionMesh->CreateMeshSection(0, Vertices, Indices, Normals, UV0, {}, {}, true);
             float FrictionSum = 0.0f;
+            UPhysicalMaterial* AssignedPhysicalMaterial = nullptr;
             for (int32 SampleIndex = 0; SampleIndex <= 4; ++SampleIndex)
             {
-                FrictionSum += EvaluateSettings(Segment, static_cast<float>(SampleIndex) / 4.0f).Friction;
+                const FRallyRoadSettings SampleSettings = EvaluateSettings(Segment, static_cast<float>(SampleIndex) / 4.0f);
+                FrictionSum += SampleSettings.Friction;
+                if (!AssignedPhysicalMaterial && SampleSettings.PhysicalMaterial)
+                {
+                    AssignedPhysicalMaterial = SampleSettings.PhysicalMaterial;
+                }
             }
-            UPhysicalMaterial* SegmentPhysicalMaterial = NewObject<UPhysicalMaterial>(CollisionMesh, NAME_None, RF_Transient);
-            SegmentPhysicalMaterial->Friction = FMath::Clamp(FrictionSum / 5.0f, 0.0f, 4.0f);
-            CollisionMesh->SetPhysMaterialOverride(SegmentPhysicalMaterial);
+            if (AssignedPhysicalMaterial)
+            {
+                CollisionMesh->SetPhysMaterialOverride(AssignedPhysicalMaterial);
+            }
+            else
+            {
+                UPhysicalMaterial* SegmentPhysicalMaterial = NewObject<UPhysicalMaterial>(CollisionMesh, NAME_None, RF_Transient);
+                SegmentPhysicalMaterial->Friction = FMath::Clamp(FrictionSum / 5.0f, 0.0f, 4.0f);
+                CollisionMesh->SetPhysMaterialOverride(SegmentPhysicalMaterial);
+            }
             SegmentCollisionMeshes.Add(CollisionMesh);
         }
     }
@@ -867,6 +891,30 @@ void ARallyCourseActor::BuildAccessoryMesh()
             if (ProfileTriangles.Num() == 0 || BoundaryEdges.Num() == 0)
             {
                 UE_LOG(LogTemp, Warning, TEXT("RallyCourse: accessory profile '%s' has no valid open boundary."), *Accessory.ShapeName.ToString());
+                continue;
+            }
+
+            TMap<int32, int32> BoundaryDegree;
+            bool bHasNonManifoldEdge = false;
+            for (const TPair<uint64, FBoundaryEdge>& Edge : BoundaryEdges)
+            {
+                if (Edge.Value.Count > 2) bHasNonManifoldEdge = true;
+                if (Edge.Value.Count != 1) continue;
+                ++BoundaryDegree.FindOrAdd(ProfileToWelded[Edge.Value.Oriented.X]);
+                ++BoundaryDegree.FindOrAdd(ProfileToWelded[Edge.Value.Oriented.Y]);
+            }
+            bool bClosedBoundary = BoundaryDegree.Num() > 2;
+            for (const TPair<int32, int32>& Degree : BoundaryDegree)
+            {
+                if (Degree.Value != 2)
+                {
+                    bClosedBoundary = false;
+                    break;
+                }
+            }
+            if (bHasNonManifoldEdge || !bClosedBoundary)
+            {
+                UE_LOG(LogTemp, Warning, TEXT("RallyCourse: accessory profile '%s' boundary is not a closed manifold loop."), *Accessory.ShapeName.ToString());
                 continue;
             }
 

@@ -292,6 +292,9 @@ public:
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Course|Traversal")
     FGuid TraversalStartSegmentId;
 
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Course|Traversal")
+    TArray<FGuid> TraversalSegmentOrder;
+
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Course")
     TArray<FRallyCourseNode> Nodes;
 
