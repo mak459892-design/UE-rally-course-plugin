@@ -83,6 +83,9 @@ public:
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Course|Generation")
     int32 SamplesPerSegment = 16;
 
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Course|Physics", meta=(ClampMin="1", ClampMax="64"))
+    int32 CollisionFrictionSubdivisions = 32;
+
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Course|Editing")
     bool bShowEditorHandles = true;
 

@@ -1829,14 +1829,15 @@ void ARallyCourseActor::BuildSegmentCollisionMeshes()
         }
 
         TArray<float> SubdividedBoundaries;
+        const int32 FrictionSubdivisions = FMath::Clamp(CollisionFrictionSubdivisions, 1, 64);
         for (int32 IntervalIndex = 0; IntervalIndex + 1 < Boundaries.Num(); ++IntervalIndex)
         {
             const float StartBoundary = Boundaries[IntervalIndex];
             const float EndBoundary = Boundaries[IntervalIndex + 1];
             if (EndBoundary - StartBoundary <= KINDA_SMALL_NUMBER) continue;
-            for (int32 SubdivisionIndex = 0; SubdivisionIndex < 4; ++SubdivisionIndex)
+            for (int32 SubdivisionIndex = 0; SubdivisionIndex < FrictionSubdivisions; ++SubdivisionIndex)
             {
-                SubdividedBoundaries.Add(FMath::Lerp(StartBoundary, EndBoundary, static_cast<float>(SubdivisionIndex) / 4.0f));
+                SubdividedBoundaries.Add(FMath::Lerp(StartBoundary, EndBoundary, static_cast<float>(SubdivisionIndex) / FrictionSubdivisions));
             }
         }
         if (Boundaries.Num() > 1) SubdividedBoundaries.Add(Boundaries.Last());
