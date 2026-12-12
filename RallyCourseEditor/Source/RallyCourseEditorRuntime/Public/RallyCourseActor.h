@@ -30,6 +30,9 @@ public:
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Course|Generated")
     TObjectPtr<UProceduralMeshComponent> AccessoryMesh;
 
+    UPROPERTY(Transient, VisibleAnywhere, BlueprintReadOnly, Category="Course|Physics")
+    TObjectPtr<UPhysicalMaterial> GeneratedPhysicalMaterial;
+
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Course")
     TObjectPtr<URallyCourseData> CourseData;
 
@@ -60,6 +63,9 @@ public:
     UFUNCTION(BlueprintCallable, Category="Course|Editing")
     bool MovePointOnSegment(const FGuid& PointId, float Alpha);
 
+    UFUNCTION(BlueprintPure, Category="Course|Physics")
+    float GetFrictionAtSegmentAlpha(const FGuid& SegmentId, float Alpha) const;
+
 #if WITH_EDITOR
     virtual void PostEditChangeProperty(FPropertyChangedEvent& PropertyChangedEvent) override;
 #endif
@@ -70,6 +76,8 @@ private:
     void BuildRoadMesh();
     void BuildLaneMesh();
     void BuildAccessoryMesh();
+    void ApplyGeneratedPhysicalMaterial();
+    TArray<int32> GetOrderedSegmentIndices() const;
     bool GetSegmentFrame(const FRallyCourseSegment& Segment, float Alpha, FVector& OutLocation, FVector& OutForward, FVector& OutRight) const;
     float EstimateSegmentDistance(const FRallyCourseSegment& Segment, float Alpha) const;
     FRallyRoadSettings EvaluateSettings(const FRallyCourseSegment& Segment, float Alpha) const;

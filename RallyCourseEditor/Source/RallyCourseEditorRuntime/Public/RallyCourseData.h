@@ -5,6 +5,7 @@
 #include "RallyCourseData.generated.h"
 
 class UStaticMesh;
+class UPhysicalMaterial;
 
 UENUM(BlueprintType)
 enum class ERallyInterpolationMode : uint8
@@ -116,6 +117,9 @@ struct RALLYCOURSEEDITORRUNTIME_API FRallyRoadSettings
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Road")
     ERallyRoadType RoadType = ERallyRoadType::Tarmac;
 
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Road|Physics")
+    TObjectPtr<UPhysicalMaterial> PhysicalMaterial = nullptr;
+
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Road")
     FRallyCrownSettings Crown;
 
@@ -202,6 +206,9 @@ struct RALLYCOURSEEDITORRUNTIME_API FRallyAccessorySettings
 
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Accessory")
     TObjectPtr<UMaterialInterface> Material = nullptr;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Accessory|Caps")
+    bool bGenerateEndCaps = true;
 };
 
 USTRUCT(BlueprintType)

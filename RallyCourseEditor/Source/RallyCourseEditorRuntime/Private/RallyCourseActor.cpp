@@ -1,5 +1,6 @@
 #include "RallyCourseActor.h"
 #include "Engine/StaticMesh.h"
+#include "PhysicsEngine/PhysicalMaterial.h"
 #include "StaticMeshResources.h"
 
 namespace RallyCoursePrivate
@@ -116,6 +117,7 @@ void ARallyCourseActor::RebuildRoadOnly()
 {
     RebuildSplineFromNodes();
     BuildRoadMesh();
+    ApplyGeneratedPhysicalMaterial();
 }
 
 void ARallyCourseActor::RebuildLanesOnly()
@@ -261,6 +263,7 @@ FRallyRoadSettings ARallyCourseActor::EvaluateSettings(const FRallyCourseSegment
         Result.Crown.bEnabled = T < 0.5f ? From.Crown.bEnabled : To.Crown.bEnabled;
         Result.Crown.Shape = T < 0.5f ? From.Crown.Shape : To.Crown.Shape;
         Result.RoadType = T < 0.5f ? From.RoadType : To.RoadType;
+        Result.PhysicalMaterial = T < 0.5f ? From.PhysicalMaterial : To.PhysicalMaterial;
         return Result;
     }
     if (!After || Before == After) return Before->Settings;
@@ -282,6 +285,7 @@ FRallyRoadSettings ARallyCourseActor::EvaluateSettings(const FRallyCourseSegment
     Result.Crown.bEnabled = T < 0.5f ? Before->Settings.Crown.bEnabled : After->Settings.Crown.bEnabled;
     Result.Crown.Shape = T < 0.5f ? Before->Settings.Crown.Shape : After->Settings.Crown.Shape;
     Result.RoadType = T < 0.5f ? Before->Settings.RoadType : After->Settings.RoadType;
+    Result.PhysicalMaterial = T < 0.5f ? Before->Settings.PhysicalMaterial : After->Settings.PhysicalMaterial;
     return Result;
 }
 
@@ -389,6 +393,92 @@ float ARallyCourseActor::EstimateSegmentDistance(const FRallyCourseSegment& Segm
     return Distance;
 }
 
+TArray<int32> ARallyCourseActor::GetOrderedSegmentIndices() const
+{
+    TArray<int32> Ordered;
+    if (!CourseData) return Ordered;
+
+    TSet<int32> Remaining;
+    for (int32 Index = 0; Index < CourseData->Segments.Num(); ++Index) Remaining.Add(Index);
+
+    while (Remaining.Num() > 0)
+    {
+        int32 CurrentIndex = INDEX_NONE;
+        for (const int32 CandidateIndex : Remaining)
+        {
+            const FGuid CandidateStart = CourseData->Segments[CandidateIndex].StartNodeId;
+            bool bHasIncoming = false;
+            for (const int32 OtherIndex : Remaining)
+            {
+                if (OtherIndex != CandidateIndex && CourseData->Segments[OtherIndex].EndNodeId == CandidateStart)
+                {
+                    bHasIncoming = true;
+                    break;
+                }
+            }
+            if (!bHasIncoming)
+            {
+                CurrentIndex = CandidateIndex;
+                break;
+            }
+        }
+        if (CurrentIndex == INDEX_NONE) CurrentIndex = *Remaining.CreateConstIterator();
+
+        while (CurrentIndex != INDEX_NONE && Remaining.Contains(CurrentIndex))
+        {
+            Ordered.Add(CurrentIndex);
+            Remaining.Remove(CurrentIndex);
+            const FGuid EndNodeId = CourseData->Segments[CurrentIndex].EndNodeId;
+            CurrentIndex = INDEX_NONE;
+            for (const int32 CandidateIndex : Remaining)
+            {
+                if (CourseData->Segments[CandidateIndex].StartNodeId == EndNodeId)
+                {
+                    CurrentIndex = CandidateIndex;
+                    break;
+                }
+            }
+        }
+    }
+    return Ordered;
+}
+
+void ARallyCourseActor::ApplyGeneratedPhysicalMaterial()
+{
+    if (!RoadMesh || !CourseData) return;
+
+    const TArray<int32> OrderedSegments = GetOrderedSegmentIndices();
+    float FrictionSum = 0.0f;
+    int32 SampleCount = 0;
+    for (const int32 OrderedIndex : OrderedSegments)
+    {
+        const FRallyCourseSegment& Segment = CourseData->Segments[OrderedIndex];
+        for (int32 SampleIndex = 0; SampleIndex <= 4; ++SampleIndex)
+        {
+            FrictionSum += EvaluateSettings(Segment, static_cast<float>(SampleIndex) / 4.0f).Friction;
+            ++SampleCount;
+        }
+    }
+    const float AverageFriction = SampleCount > 0 ? FrictionSum / SampleCount : 0.8f;
+    if (!GeneratedPhysicalMaterial)
+    {
+        GeneratedPhysicalMaterial = NewObject<UPhysicalMaterial>(this, NAME_None, RF_Transient);
+    }
+    GeneratedPhysicalMaterial->Friction = FMath::Clamp(AverageFriction, 0.0f, 4.0f);
+    RoadMesh->SetPhysMaterialOverride(GeneratedPhysicalMaterial);
+    RoadMesh->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+}
+
+float ARallyCourseActor::GetFrictionAtSegmentAlpha(const FGuid& SegmentId, float Alpha) const
+{
+    if (!CourseData) return 0.8f;
+    const FRallyCourseSegment* Segment = CourseData->Segments.FindByPredicate([&SegmentId](const FRallyCourseSegment& Candidate)
+    {
+        return Candidate.Id == SegmentId;
+    });
+    return Segment ? EvaluateSettings(*Segment, FMath::Clamp(Alpha, 0.0f, 1.0f)).Friction : 0.8f;
+}
+
 void ARallyCourseActor::BuildRoadMesh()
 {
     RoadMesh->ClearAllMeshSections();
@@ -401,9 +491,11 @@ void ARallyCourseActor::BuildRoadMesh()
     TArray<FVector> Normals;
     TArray<FVector2D> UV0;
     float DistanceBeforeSegment = 0.0f;
+    const TArray<int32> OrderedSegments = GetOrderedSegmentIndices();
 
-    for (const FRallyCourseSegment& Segment : CourseData->Segments)
+    for (const int32 OrderedIndex : OrderedSegments)
     {
+        const FRallyCourseSegment& Segment = CourseData->Segments[OrderedIndex];
         const int32 StartVertex = Vertices.Num();
         const float SegmentLength = EstimateSegmentDistance(Segment, 1.0f);
         for (int32 i = 0; i <= Samples; ++i)
@@ -457,9 +549,11 @@ void ARallyCourseActor::BuildLaneMesh()
     const int32 Samples = FMath::Max(1, SamplesPerSegment);
     float DistanceBeforeSegment = 0.0f;
     int32 SectionIndex = 0;
+    const TArray<int32> OrderedSegments = GetOrderedSegmentIndices();
 
-    for (const FRallyCourseSegment& Segment : CourseData->Segments)
+    for (const int32 OrderedIndex : OrderedSegments)
     {
+        const FRallyCourseSegment& Segment = CourseData->Segments[OrderedIndex];
         const float SegmentLength = EstimateSegmentDistance(Segment, 1.0f);
 
         const int32 MaxLaneLines = 32;
@@ -543,8 +637,10 @@ void ARallyCourseActor::BuildAccessoryMesh()
 
     const int32 Samples = FMath::Max(1, SamplesPerSegment);
     int32 SectionIndex = 0;
-    for (const FRallyCourseSegment& Segment : CourseData->Segments)
+    const TArray<int32> OrderedSegments = GetOrderedSegmentIndices();
+    for (const int32 OrderedIndex : OrderedSegments)
     {
+        const FRallyCourseSegment& Segment = CourseData->Segments[OrderedIndex];
         for (const FRallyAccessorySettings& Accessory : Segment.Accessories)
         {
             if (!Accessory.bEnabled || !Accessory.ImportedProfile || Accessory.EndAlpha <= Accessory.StartAlpha) continue;
@@ -585,6 +681,7 @@ void ARallyCourseActor::BuildAccessoryMesh()
             TArray<int32> Indices;
             TArray<FVector> NormalAccumulation;
             TArray<FVector2D> UV0;
+            TArray<FIntVector> ProfileTriangles;
             const int32 SideSign = Accessory.Side < 0 ? -1 : 1;
             const int32 AccessorySamples = FMath::Max(1, FMath::CeilToInt((Accessory.EndAlpha - Accessory.StartAlpha) * Samples));
 
@@ -625,7 +722,12 @@ void ARallyCourseActor::BuildAccessoryMesh()
             }
 
             // Edges appearing once in the triangulation are the profile boundary; shared internal edges cancel out.
-            TMap<uint64, FIntPoint> BoundaryEdges;
+            struct FBoundaryEdge
+            {
+                FIntPoint Oriented;
+                int32 Count = 0;
+            };
+            TMap<uint64, FBoundaryEdge> BoundaryEdges;
             auto RegisterEdge = [&BoundaryEdges, &ProfileToWelded](int32 A, int32 B)
             {
                 const int32 WeldedA = ProfileToWelded[A];
@@ -633,8 +735,17 @@ void ARallyCourseActor::BuildAccessoryMesh()
                 const uint32 MinIndex = static_cast<uint32>(FMath::Min(WeldedA, WeldedB));
                 const uint32 MaxIndex = static_cast<uint32>(FMath::Max(WeldedA, WeldedB));
                 const uint64 Key = (static_cast<uint64>(MinIndex) << 32) | MaxIndex;
-                if (BoundaryEdges.Contains(Key)) BoundaryEdges.Remove(Key);
-                else BoundaryEdges.Add(Key, FIntPoint(A, B));
+                if (FBoundaryEdge* Existing = BoundaryEdges.Find(Key))
+                {
+                    ++Existing->Count;
+                }
+                else
+                {
+                    FBoundaryEdge NewEdge;
+                    NewEdge.Oriented = FIntPoint(A, B);
+                    NewEdge.Count = 1;
+                    BoundaryEdges.Add(Key, NewEdge);
+                }
             };
 
             for (int32 TriangleIndex = 0; TriangleIndex + 2 < LOD.IndexBuffer.GetNumIndices(); TriangleIndex += 3)
@@ -642,15 +753,22 @@ void ARallyCourseActor::BuildAccessoryMesh()
                 const int32 A = static_cast<int32>(LOD.IndexBuffer.GetIndex(TriangleIndex));
                 const int32 B = static_cast<int32>(LOD.IndexBuffer.GetIndex(TriangleIndex + 1));
                 const int32 C = static_cast<int32>(LOD.IndexBuffer.GetIndex(TriangleIndex + 2));
+                ProfileTriangles.Add(FIntVector(A, B, C));
                 RegisterEdge(A, B);
                 RegisterEdge(B, C);
                 RegisterEdge(C, A);
             }
 
-            for (const TPair<uint64, FIntPoint>& Edge : BoundaryEdges)
+            for (const TPair<uint64, FBoundaryEdge>& Edge : BoundaryEdges)
             {
-                const int32 ProfileA = Edge.Value.X;
-                const int32 ProfileB = Edge.Value.Y;
+                if (Edge.Value.Count > 2)
+                {
+                    UE_LOG(LogTemp, Warning, TEXT("RallyCourse: non-manifold profile edge skipped for accessory '%s'."), *Accessory.ShapeName.ToString());
+                    continue;
+                }
+                if (Edge.Value.Count != 1) continue;
+                const int32 ProfileA = Edge.Value.Oriented.X;
+                const int32 ProfileB = Edge.Value.Oriented.Y;
                 for (int32 SampleIndex = 0; SampleIndex < AccessorySamples; ++SampleIndex)
                 {
                     const int32 A = RingVertexIndex(SampleIndex, ProfileA);
@@ -667,6 +785,35 @@ void ARallyCourseActor::BuildAccessoryMesh()
                     NormalAccumulation[B] += FaceNormal;
                     NormalAccumulation[C] += FaceNormal;
                     NormalAccumulation[D] += FaceNormal;
+                }
+            }
+
+            if (Accessory.bGenerateEndCaps)
+            {
+                for (const FIntVector& Triangle : ProfileTriangles)
+                {
+                    const int32 StartA = RingVertexIndex(0, Triangle.X);
+                    const int32 StartB = RingVertexIndex(0, Triangle.Y);
+                    const int32 StartC = RingVertexIndex(0, Triangle.Z);
+                    const int32 EndA = RingVertexIndex(AccessorySamples, Triangle.X);
+                    const int32 EndB = RingVertexIndex(AccessorySamples, Triangle.Y);
+                    const int32 EndC = RingVertexIndex(AccessorySamples, Triangle.Z);
+                    Indices.Append({ StartA, StartB, StartC, EndC, EndB, EndA });
+
+                    const FVector StartWorldA = ProfileVertexAt(Triangle.X, Accessory.StartAlpha);
+                    const FVector StartWorldB = ProfileVertexAt(Triangle.Y, Accessory.StartAlpha);
+                    const FVector StartWorldC = ProfileVertexAt(Triangle.Z, Accessory.StartAlpha);
+                    const FVector EndWorldA = ProfileVertexAt(Triangle.X, Accessory.EndAlpha);
+                    const FVector EndWorldB = ProfileVertexAt(Triangle.Y, Accessory.EndAlpha);
+                    const FVector EndWorldC = ProfileVertexAt(Triangle.Z, Accessory.EndAlpha);
+                    const FVector StartNormal = FVector::CrossProduct(StartWorldB - StartWorldA, StartWorldC - StartWorldA).GetSafeNormal();
+                    const FVector EndNormal = -FVector::CrossProduct(EndWorldB - EndWorldA, EndWorldC - EndWorldA).GetSafeNormal();
+                    NormalAccumulation[StartA] += StartNormal;
+                    NormalAccumulation[StartB] += StartNormal;
+                    NormalAccumulation[StartC] += StartNormal;
+                    NormalAccumulation[EndA] += EndNormal;
+                    NormalAccumulation[EndB] += EndNormal;
+                    NormalAccumulation[EndC] += EndNormal;
                 }
             }
 
