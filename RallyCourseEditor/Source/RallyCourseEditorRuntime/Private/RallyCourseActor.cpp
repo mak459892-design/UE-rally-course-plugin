@@ -226,7 +226,7 @@ void ARallyCourseActor::RebuildLandscapeHeightmap()
 #if WITH_EDITOR
     if (!TargetLandscape || !CourseData)
     {
-        UE_LOG(LogTemp, Warning, TEXT("RallyCourse: Landscape target and CourseData are required for heightmap cutting."));
+        UE_LOG(LogTemp, Warning, TEXT("RallyCourse: Landscape target and CourseData are required for heightmap cutting or fill."));
         return;
     }
     if (TargetLandscape->bCanHaveLayersContent)
@@ -282,8 +282,14 @@ void ARallyCourseActor::RebuildLandscapeHeightmap()
     const float GridCutWidthY = FMath::Max(0.0f, LandscapeCutWidth) / GridScaleY;
     const float GridBlendWidthX = FMath::Max(0.0f, LandscapeBlendWidth) / GridScaleX;
     const float GridBlendWidthY = FMath::Max(0.0f, LandscapeBlendWidth) / GridScaleY;
-    const FVector2D MinLocal = RoadBounds.Min - FVector2D(GridCutWidthX + GridBlendWidthX + 1.0f, GridCutWidthY + GridBlendWidthY + 1.0f);
-    const FVector2D MaxLocal = RoadBounds.Max + FVector2D(GridCutWidthX + GridBlendWidthX + 1.0f, GridCutWidthY + GridBlendWidthY + 1.0f);
+    const float GridFillWidthX = bEnableLandscapeFill ? FMath::Max(0.0f, LandscapeFillWidth) / GridScaleX : 0.0f;
+    const float GridFillWidthY = bEnableLandscapeFill ? FMath::Max(0.0f, LandscapeFillWidth) / GridScaleY : 0.0f;
+    const float GridFillBlendWidthX = bEnableLandscapeFill ? FMath::Max(0.0f, LandscapeFillBlendWidth) / GridScaleX : 0.0f;
+    const float GridFillBlendWidthY = bEnableLandscapeFill ? FMath::Max(0.0f, LandscapeFillBlendWidth) / GridScaleY : 0.0f;
+    const float InfluenceX = FMath::Max(GridCutWidthX + GridBlendWidthX, GridFillWidthX + GridFillBlendWidthX);
+    const float InfluenceY = FMath::Max(GridCutWidthY + GridBlendWidthY, GridFillWidthY + GridFillBlendWidthY);
+    const FVector2D MinLocal = RoadBounds.Min - FVector2D(InfluenceX + 1.0f, InfluenceY + 1.0f);
+    const FVector2D MaxLocal = RoadBounds.Max + FVector2D(InfluenceX + 1.0f, InfluenceY + 1.0f);
     const int32 MinX = FMath::Clamp(FMath::FloorToInt(MinLocal.X), LandscapeExtent.Min.X, LandscapeExtent.Max.X);
     const int32 MinY = FMath::Clamp(FMath::FloorToInt(MinLocal.Y), LandscapeExtent.Min.Y, LandscapeExtent.Max.Y);
     const int32 MaxX = FMath::Clamp(FMath::CeilToInt(MaxLocal.X), LandscapeExtent.Min.X, LandscapeExtent.Max.X);
@@ -293,17 +299,17 @@ void ARallyCourseActor::RebuildLandscapeHeightmap()
     const int64 EditedVertexCount = static_cast<int64>(MaxX - MinX + 1) * static_cast<int64>(MaxY - MinY + 1);
     if (EditedVertexCount > FMath::Max<int32>(1, LandscapeMaxEditedVertices))
     {
-        UE_LOG(LogTemp, Warning, TEXT("RallyCourse: Landscape cut skipped because the requested edit range contains %lld vertices; reduce the cut range or increase LandscapeMaxEditedVertices."), EditedVertexCount);
+        UE_LOG(LogTemp, Warning, TEXT("RallyCourse: Landscape cut/fill skipped because the requested edit range contains %lld vertices; reduce the range or increase LandscapeMaxEditedVertices."), EditedVertexCount);
         return;
     }
     const float WorldZPerLandscapeLocalZ = LandscapeTransform.TransformVector(FVector::UpVector).Z;
     if (FMath::IsNearlyZero(WorldZPerLandscapeLocalZ))
     {
-        UE_LOG(LogTemp, Warning, TEXT("RallyCourse: Landscape cut skipped because the transform cannot map local height to world Z."));
+        UE_LOG(LogTemp, Warning, TEXT("RallyCourse: Landscape cut/fill skipped because the transform cannot map local height to world Z."));
         return;
     }
 
-    FScopedTransaction Transaction(NSLOCTEXT("RallyCourse", "CutLandscape", "Cut Rally Course Into Landscape"));
+    FScopedTransaction Transaction(NSLOCTEXT("RallyCourse", "CutFillLandscape", "Cut and Fill Rally Course Into Landscape"));
     Modify();
     TargetLandscape->Modify();
     LandscapeInfo->ModifyObject();
@@ -314,6 +320,12 @@ void ARallyCourseActor::RebuildLandscapeHeightmap()
         const int64 BaselineVertexCount = static_cast<int64>(BaselineWidth) * static_cast<int64>(BaselineHeight);
         if (BaselineWidth > 0 && BaselineHeight > 0 && BaselineVertexCount <= static_cast<int64>(TNumericLimits<int32>::Max()) && LandscapeCutBaselineHeightData.Num() == BaselineVertexCount && LandscapeCutAppliedHeightData.Num() == LandscapeCutBaselineHeightData.Num())
         {
+            if (LandscapeCutBaselineMinX < LandscapeExtent.Min.X || LandscapeCutBaselineMinY < LandscapeExtent.Min.Y ||
+                LandscapeCutBaselineMaxX > LandscapeExtent.Max.X || LandscapeCutBaselineMaxY > LandscapeExtent.Max.Y)
+            {
+                UE_LOG(LogTemp, Warning, TEXT("RallyCourse: Landscape extent no longer contains the previous cut/fill baseline; refusing to rebuild."));
+                return;
+            }
             TArray<uint16> CurrentAppliedHeightData;
             CurrentAppliedHeightData.SetNumUninitialized(LandscapeCutBaselineHeightData.Num());
             FHeightmapAccessor<false> CurrentAccessor(LandscapeInfo);
@@ -353,6 +365,8 @@ void ARallyCourseActor::RebuildLandscapeHeightmap()
 
     const float InnerWidth = FMath::Max(0.0f, LandscapeCutWidth);
     const float BlendWidth = FMath::Max(0.0f, LandscapeBlendWidth);
+    const float FillWidth = bEnableLandscapeFill ? FMath::Max(0.0f, LandscapeFillWidth) : 0.0f;
+    const float FillBlendWidth = bEnableLandscapeFill ? FMath::Max(0.0f, LandscapeFillBlendWidth) : 0.0f;
     for (int32 Y = 0; Y < Height; ++Y)
     {
         for (int32 X = 0; X < Width; ++X)
@@ -373,18 +387,33 @@ void ARallyCourseActor::RebuildLandscapeHeightmap()
             }
             const float CutStart = InnerWidth;
             const float CutEnd = CutStart + BlendWidth;
-            if (NearestDistance > CutEnd) continue;
-            const float Falloff = BlendWidth > KINDA_SMALL_NUMBER
-                ? FMath::SmoothStep(1.0f, 0.0f, FMath::Clamp((NearestDistance - CutStart) / BlendWidth, 0.0f, 1.0f))
-                : 1.0f;
+            const float FillEnd = FillWidth + FillBlendWidth;
+            const bool bInCutRange = NearestDistance <= CutEnd;
+            const bool bInFillRange = bEnableLandscapeFill && NearestDistance <= FillEnd;
+            if (!bInCutRange && !bInFillRange) continue;
             const int32 DataIndex = X + Y * Width;
             const float CurrentLocalZ = (static_cast<float>(HeightData[DataIndex]) - 32768.0f) / 128.0f;
             const FVector LocalBasePosition(LandscapeLocalXY.X, LandscapeLocalXY.Y, 0.0f);
             const float CurrentWorldZ = LandscapeTransform.TransformPosition(FVector(LandscapeLocalXY.X, LandscapeLocalXY.Y, CurrentLocalZ)).Z;
             const float TargetWorldZ = NearestRoadWorldZ - FMath::Max(0.0f, LandscapeRoadCutDepth);
-            const float CutWorldZ = FMath::Min(CurrentWorldZ, TargetWorldZ);
-            const float CutLocalZ = (CutWorldZ - LandscapeTransform.TransformPosition(LocalBasePosition).Z) / WorldZPerLandscapeLocalZ;
-            const float NewLocalZ = FMath::Lerp(CurrentLocalZ, CutLocalZ, Falloff);
+            const float BaseWorldZ = LandscapeTransform.TransformPosition(LocalBasePosition).Z;
+            const float TargetLocalZ = (TargetWorldZ - BaseWorldZ) / WorldZPerLandscapeLocalZ;
+            float NewLocalZ = CurrentLocalZ;
+            if (bInCutRange && CurrentWorldZ > TargetWorldZ)
+            {
+                const float CutFalloff = BlendWidth > KINDA_SMALL_NUMBER
+                    ? FMath::SmoothStep(1.0f, 0.0f, FMath::Clamp((NearestDistance - CutStart) / BlendWidth, 0.0f, 1.0f))
+                    : 1.0f;
+                const float CutLocalZ = (FMath::Min(CurrentWorldZ, TargetWorldZ) - BaseWorldZ) / WorldZPerLandscapeLocalZ;
+                NewLocalZ = FMath::Lerp(CurrentLocalZ, CutLocalZ, CutFalloff);
+            }
+            if (bInFillRange && CurrentWorldZ < TargetWorldZ)
+            {
+                const float FillFalloff = FillBlendWidth > KINDA_SMALL_NUMBER
+                    ? FMath::SmoothStep(1.0f, 0.0f, FMath::Clamp((NearestDistance - FillWidth) / FillBlendWidth, 0.0f, 1.0f))
+                    : 1.0f;
+                NewLocalZ = FMath::Lerp(NewLocalZ, TargetLocalZ, FillFalloff);
+            }
             HeightData[DataIndex] = static_cast<uint16>(FMath::Clamp(FMath::RoundToInt(32768.0f + NewLocalZ * 128.0f), 0, 65535));
         }
     }

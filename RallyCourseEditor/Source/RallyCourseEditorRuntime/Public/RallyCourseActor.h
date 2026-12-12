@@ -88,6 +88,15 @@ public:
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Course|OpenWorld|Landscape", meta=(ClampMin="0.0"))
     float LandscapeBlendWidth = 600.0f;
 
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Course|OpenWorld|Landscape")
+    bool bEnableLandscapeFill = false;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Course|OpenWorld|Landscape", meta=(ClampMin="0.0"))
+    float LandscapeFillWidth = 1200.0f;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Course|OpenWorld|Landscape", meta=(ClampMin="0.0"))
+    float LandscapeFillBlendWidth = 600.0f;
+
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Course|OpenWorld|Landscape", meta=(ClampMin="1"))
     int32 LandscapeMaxEditedVertices = 4000000;
 
