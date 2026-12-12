@@ -4,8 +4,11 @@
 #include "GameFramework/Actor.h"
 #include "Components/SplineComponent.h"
 #include "ProceduralMeshComponent.h"
+#include "UObject/UnrealType.h"
 #include "RallyCourseData.h"
 #include "RallyCourseActor.generated.h"
+
+class UPhysicalMaterial;
 
 UCLASS(BlueprintType)
 class RALLYCOURSEEDITORRUNTIME_API ARallyCourseActor : public AActor

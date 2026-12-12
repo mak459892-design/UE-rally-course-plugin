@@ -416,26 +416,68 @@ TArray<int32> ARallyCourseActor::GetOrderedSegmentIndices() const
         });
     };
 
+    bool bExplicitOrderValid = true;
+    TSet<int32> ExplicitIndices;
+    TArray<int32> ExplicitOrderIndices;
     for (const FGuid& ExplicitSegmentId : CourseData->TraversalSegmentOrder)
     {
         const int32 ExplicitIndex = FindSegmentIndexById(ExplicitSegmentId);
-        if (ExplicitIndex != INDEX_NONE && Remaining.Contains(ExplicitIndex))
+        if (ExplicitIndex == INDEX_NONE || ExplicitIndices.Contains(ExplicitIndex))
         {
-            Ordered.Add(ExplicitIndex);
-            Remaining.Remove(ExplicitIndex);
+            bExplicitOrderValid = false;
+            break;
+        }
+        ExplicitIndices.Add(ExplicitIndex);
+        ExplicitOrderIndices.Add(ExplicitIndex);
+    }
+    for (int32 ExplicitPosition = 1; bExplicitOrderValid && ExplicitPosition < CourseData->TraversalSegmentOrder.Num(); ++ExplicitPosition)
+    {
+        const int32 PreviousIndex = FindSegmentIndexById(CourseData->TraversalSegmentOrder[ExplicitPosition - 1]);
+        const int32 CurrentIndex = FindSegmentIndexById(CourseData->TraversalSegmentOrder[ExplicitPosition]);
+        if (PreviousIndex == INDEX_NONE || CurrentIndex == INDEX_NONE ||
+            CourseData->Segments[PreviousIndex].EndNodeId != CourseData->Segments[CurrentIndex].StartNodeId)
+        {
+            bExplicitOrderValid = false;
         }
     }
-    if (Remaining.Num() == 0) return Ordered;
+    const int32 RequestedStartIndex = FindSegmentIndexById(CourseData->TraversalStartSegmentId);
+    if (bExplicitOrderValid && ExplicitOrderIndices.Num() > 0 && RequestedStartIndex != INDEX_NONE &&
+        ExplicitOrderIndices[0] != RequestedStartIndex &&
+        CourseData->Segments[RequestedStartIndex].EndNodeId != CourseData->Segments[ExplicitOrderIndices[0]].StartNodeId)
+    {
+        bExplicitOrderValid = false;
+        UE_LOG(LogTemp, Warning, TEXT("RallyCourse: TraversalStartSegmentId conflicts with TraversalSegmentOrder; using start-segment fallback."));
+    }
+    if (!bExplicitOrderValid && CourseData->TraversalSegmentOrder.Num() > 0)
+    {
+        UE_LOG(LogTemp, Warning, TEXT("RallyCourse: invalid TraversalSegmentOrder connection; using deterministic fallback."));
+    }
 
-    int32 CurrentIndex = FindSegmentIndexById(CourseData->TraversalStartSegmentId);
-    if (CurrentIndex == INDEX_NONE || !Remaining.Contains(CurrentIndex)) CurrentIndex = INDEX_NONE;
+    int32 CurrentIndex = INDEX_NONE;
+    if (!bExplicitOrderValid || ExplicitOrderIndices.Num() == 0)
+    {
+        CurrentIndex = RequestedStartIndex;
+        if (CurrentIndex == INDEX_NONE || !Remaining.Contains(CurrentIndex)) CurrentIndex = INDEX_NONE;
+    }
+    int32 ExplicitCursor = 0;
 
     while (Remaining.Num() > 0)
     {
         if (CurrentIndex == INDEX_NONE)
         {
+            if (bExplicitOrderValid && ExplicitCursor < ExplicitOrderIndices.Num())
+            {
+                const int32 PreferredIndex = ExplicitOrderIndices[ExplicitCursor];
+                const FGuid PreferredStart = CourseData->Segments[PreferredIndex].StartNodeId;
+                const bool bPreferredHasIncoming = Remaining.ContainsByPredicate([this, PreferredIndex, PreferredStart](int32 OtherIndex)
+                {
+                    return OtherIndex != PreferredIndex && CourseData->Segments[OtherIndex].EndNodeId == PreferredStart;
+                });
+                if (!bPreferredHasIncoming) CurrentIndex = PreferredIndex;
+            }
             for (const int32 CandidateIndex : Remaining)
             {
+                if (CurrentIndex != INDEX_NONE) break;
                 const FGuid CandidateStart = CourseData->Segments[CandidateIndex].StartNodeId;
                 const bool bHasIncoming = Remaining.ContainsByPredicate([this, CandidateIndex, CandidateStart](int32 OtherIndex)
                 {
@@ -458,8 +500,21 @@ TArray<int32> ARallyCourseActor::GetOrderedSegmentIndices() const
 
         Ordered.Add(CurrentIndex);
         Remaining.Remove(CurrentIndex);
+        if (bExplicitOrderValid && ExplicitCursor < ExplicitOrderIndices.Num() && ExplicitOrderIndices[ExplicitCursor] == CurrentIndex)
+        {
+            ++ExplicitCursor;
+        }
         const FGuid EndNodeId = CourseData->Segments[CurrentIndex].EndNodeId;
         CurrentIndex = INDEX_NONE;
+        if (bExplicitOrderValid && ExplicitCursor < ExplicitOrderIndices.Num())
+        {
+            const int32 PreferredIndex = ExplicitOrderIndices[ExplicitCursor];
+            if (Remaining.Contains(PreferredIndex) && CourseData->Segments[PreferredIndex].StartNodeId == EndNodeId)
+            {
+                CurrentIndex = PreferredIndex;
+            }
+        }
+        if (CurrentIndex != INDEX_NONE) continue;
         for (const int32 CandidateIndex : Remaining)
         {
             if (CourseData->Segments[CandidateIndex].StartNodeId == EndNodeId)
@@ -527,6 +582,22 @@ void ARallyCourseActor::BuildRoadMesh()
         const FRallyCourseSegment& Segment = CourseData->Segments[OrderedIndex];
         const int32 StartVertex = Vertices.Num();
         const float SegmentLength = EstimateSegmentDistance(Segment, 1.0f);
+        bool bValidSegment = true;
+        for (int32 ValidationIndex = 0; ValidationIndex <= Samples; ++ValidationIndex)
+        {
+            FVector ValidationLocation, ValidationForward, ValidationRight;
+            if (!GetSegmentFrame(Segment, static_cast<float>(ValidationIndex) / Samples, ValidationLocation, ValidationForward, ValidationRight))
+            {
+                bValidSegment = false;
+                break;
+            }
+        }
+        if (!bValidSegment)
+        {
+            UE_LOG(LogTemp, Warning, TEXT("RallyCourse: skipped road segment with invalid frame."));
+            DistanceBeforeSegment += SegmentLength;
+            continue;
+        }
         for (int32 i = 0; i <= Samples; ++i)
         {
             const float A = static_cast<float>(i) / Samples;
@@ -567,7 +638,7 @@ void ARallyCourseActor::BuildRoadMesh()
         }
         DistanceBeforeSegment += SegmentLength;
     }
-    if (Vertices.Num() > 0) RoadMesh->CreateMeshSection(0, Vertices, Indices, Normals, UV0, {}, {}, true);
+    if (Vertices.Num() > 0) RoadMesh->CreateMeshSection(0, Vertices, Indices, Normals, UV0, {}, {}, false);
 }
 
 void ARallyCourseActor::BuildSegmentCollisionMeshes()
@@ -583,9 +654,27 @@ void ARallyCourseActor::BuildSegmentCollisionMeshes()
     constexpr int32 CrossSectionSamples = 8;
     const int32 Samples = FMath::Max(1, SamplesPerSegment);
     const TArray<int32> OrderedSegments = GetOrderedSegmentIndices();
+    float DistanceBeforeSegment = 0.0f;
     for (const int32 OrderedIndex : OrderedSegments)
     {
         const FRallyCourseSegment& Segment = CourseData->Segments[OrderedIndex];
+        const float SegmentLength = EstimateSegmentDistance(Segment, 1.0f);
+        bool bValidSegment = true;
+        for (int32 ValidationIndex = 0; ValidationIndex <= Samples; ++ValidationIndex)
+        {
+            FVector ValidationLocation, ValidationForward, ValidationRight;
+            if (!GetSegmentFrame(Segment, static_cast<float>(ValidationIndex) / Samples, ValidationLocation, ValidationForward, ValidationRight))
+            {
+                bValidSegment = false;
+                break;
+            }
+        }
+        if (!bValidSegment)
+        {
+            UE_LOG(LogTemp, Warning, TEXT("RallyCourse: skipped collision for segment with invalid frame."));
+            DistanceBeforeSegment += SegmentLength;
+            continue;
+        }
         UProceduralMeshComponent* CollisionMesh = NewObject<UProceduralMeshComponent>(this);
         CollisionMesh->SetupAttachment(Root);
         CollisionMesh->RegisterComponent();
@@ -612,7 +701,7 @@ void ARallyCourseActor::BuildSegmentCollisionMeshes()
                 const float LateralNormalized = static_cast<float>(CrossIndex) / CrossSectionSamples * 2.0f - 1.0f;
                 const float LateralDistance = LateralNormalized * HalfWidth;
                 const float Crown = RallyCoursePrivate::CrownOffset(Settings.Crown, LateralNormalized, LateralDistance);
-                const float Roughness = FMath::PerlinNoise1D(EstimateSegmentDistance(Segment, A) * 0.02f + LateralNormalized * 3.0f) * Settings.Roughness * 10.0f;
+                const float Roughness = FMath::PerlinNoise1D((DistanceBeforeSegment + EstimateSegmentDistance(Segment, A)) * 0.02f + LateralNormalized * 3.0f) * Settings.Roughness * 10.0f;
                 const FVector WorldVertex = Location + BankedRight * LateralDistance + SurfaceUp * (Crown + Roughness);
                 Vertices.Add(RallyCoursePrivate::ToLocalPosition(CollisionMesh, WorldVertex));
                 Normals.Add(RallyCoursePrivate::ToLocalNormal(CollisionMesh, SurfaceUp));
@@ -659,6 +748,7 @@ void ARallyCourseActor::BuildSegmentCollisionMeshes()
             }
             SegmentCollisionMeshes.Add(CollisionMesh);
         }
+        DistanceBeforeSegment += SegmentLength;
     }
 }
 
@@ -697,13 +787,33 @@ void ARallyCourseActor::BuildLaneMesh()
                     const FRallyLaneSettings LaneSettings = EvaluateLaneSettings(Segment, A);
                     const float LaneCount = FMath::Clamp(EvaluateLaneCount(Segment, A), 1.0f, static_cast<float>(MaxLaneLines + 1));
                     const int32 LineCount = FMath::Max(1, FMath::CeilToInt(LaneCount) - 1);
-                    if (LineIndex >= LineCount) break;
-                    if (DoublePass == 1 && LaneSettings.Type != ERallyLaneType::Double) break;
+                    if (LineIndex >= LineCount)
+                    {
+                        bPreviousActive = false;
+                        PreviousVertex = INDEX_NONE;
+                        continue;
+                    }
+                    if (DoublePass == 1 && LaneSettings.Type != ERallyLaneType::Double)
+                    {
+                        bPreviousActive = false;
+                        PreviousVertex = INDEX_NONE;
+                        continue;
+                    }
                     const float LineWeight = FMath::Clamp(LaneCount - static_cast<float>(LineIndex + 1), 0.0f, 1.0f);
-                    if (LineWeight <= KINDA_SMALL_NUMBER) continue;
+                    if (LineWeight <= KINDA_SMALL_NUMBER)
+                    {
+                        bPreviousActive = false;
+                        PreviousVertex = INDEX_NONE;
+                        continue;
+                    }
 
                     FVector Location, Forward, Right;
-                    if (!GetSegmentFrame(Segment, A, Location, Forward, Right)) continue;
+                    if (!GetSegmentFrame(Segment, A, Location, Forward, Right))
+                    {
+                        bPreviousActive = false;
+                        PreviousVertex = INDEX_NONE;
+                        continue;
+                    }
                     const FRallyRoadSettings RoadSettings = EvaluateSettings(Segment, A);
                     const float HalfRoadWidth = RoadSettings.Width * 0.5f;
                     const float LineNormalized = LaneCount > 1.0f
@@ -765,6 +875,11 @@ void ARallyCourseActor::BuildAccessoryMesh()
         for (const FRallyAccessorySettings& Accessory : Segment.Accessories)
         {
             if (!Accessory.bEnabled || !Accessory.ImportedProfile || Accessory.EndAlpha <= Accessory.StartAlpha) continue;
+            if (Accessory.Side == 0)
+            {
+                UE_LOG(LogTemp, Warning, TEXT("RallyCourse: accessory '%s' has invalid Side=0; generation skipped."), *Accessory.ShapeName.ToString());
+                continue;
+            }
             const FStaticMeshRenderData* RenderData = Accessory.ImportedProfile->GetRenderData();
             if (!RenderData || RenderData->LODResources.Num() == 0) continue;
 
@@ -849,7 +964,8 @@ void ARallyCourseActor::BuildAccessoryMesh()
                 int32 Count = 0;
             };
             TMap<uint64, FBoundaryEdge> BoundaryEdges;
-            auto RegisterEdge = [&BoundaryEdges, &ProfileToWelded](int32 A, int32 B)
+            bool bWindingMismatch = false;
+            auto RegisterEdge = [&BoundaryEdges, &ProfileToWelded, &bWindingMismatch](int32 A, int32 B)
             {
                 const int32 WeldedA = ProfileToWelded[A];
                 const int32 WeldedB = ProfileToWelded[B];
@@ -858,6 +974,12 @@ void ARallyCourseActor::BuildAccessoryMesh()
                 const uint64 Key = (static_cast<uint64>(MinIndex) << 32) | MaxIndex;
                 if (FBoundaryEdge* Existing = BoundaryEdges.Find(Key))
                 {
+                    if (Existing->Count == 1)
+                    {
+                        const int32 ExistingA = ProfileToWelded[Existing->Oriented.X];
+                        const int32 ExistingB = ProfileToWelded[Existing->Oriented.Y];
+                        if (ExistingA == WeldedA && ExistingB == WeldedB) bWindingMismatch = true;
+                    }
                     ++Existing->Count;
                 }
                 else
@@ -871,9 +993,17 @@ void ARallyCourseActor::BuildAccessoryMesh()
 
             for (int32 TriangleIndex = 0; TriangleIndex + 2 < LOD.IndexBuffer.GetNumIndices(); TriangleIndex += 3)
             {
-                const int32 A = static_cast<int32>(LOD.IndexBuffer.GetIndex(TriangleIndex));
-                const int32 B = static_cast<int32>(LOD.IndexBuffer.GetIndex(TriangleIndex + 1));
-                const int32 C = static_cast<int32>(LOD.IndexBuffer.GetIndex(TriangleIndex + 2));
+                const uint32 RawA = LOD.IndexBuffer.GetIndex(TriangleIndex);
+                const uint32 RawB = LOD.IndexBuffer.GetIndex(TriangleIndex + 1);
+                const uint32 RawC = LOD.IndexBuffer.GetIndex(TriangleIndex + 2);
+                if (RawA >= static_cast<uint32>(ProfileVertexCount) || RawB >= static_cast<uint32>(ProfileVertexCount) || RawC >= static_cast<uint32>(ProfileVertexCount))
+                {
+                    UE_LOG(LogTemp, Warning, TEXT("RallyCourse: accessory profile '%s' contains an out-of-range index."), *Accessory.ShapeName.ToString());
+                    continue;
+                }
+                const int32 A = static_cast<int32>(RawA);
+                const int32 B = static_cast<int32>(RawB);
+                const int32 C = static_cast<int32>(RawC);
                 const FVector TriangleA = ProfileVertexAt(A, Accessory.StartAlpha);
                 const FVector TriangleB = ProfileVertexAt(B, Accessory.StartAlpha);
                 const FVector TriangleC = ProfileVertexAt(C, Accessory.StartAlpha);
@@ -912,7 +1042,39 @@ void ARallyCourseActor::BuildAccessoryMesh()
                     break;
                 }
             }
-            if (bHasNonManifoldEdge || !bClosedBoundary)
+            TMap<int32, TArray<int32>> BoundaryAdjacency;
+            for (const TPair<uint64, FBoundaryEdge>& Edge : BoundaryEdges)
+            {
+                if (Edge.Value.Count != 1) continue;
+                const int32 A = ProfileToWelded[Edge.Value.Oriented.X];
+                const int32 B = ProfileToWelded[Edge.Value.Oriented.Y];
+                BoundaryAdjacency.FindOrAdd(A).Add(B);
+                BoundaryAdjacency.FindOrAdd(B).Add(A);
+            }
+            TSet<int32> VisitedBoundaryVertices;
+            int32 BoundaryComponentCount = 0;
+            for (const TPair<int32, TArray<int32>>& BoundaryVertex : BoundaryAdjacency)
+            {
+                if (VisitedBoundaryVertices.Contains(BoundaryVertex.Key)) continue;
+                ++BoundaryComponentCount;
+                TArray<int32> Pending;
+                Pending.Add(BoundaryVertex.Key);
+                VisitedBoundaryVertices.Add(BoundaryVertex.Key);
+                while (Pending.Num() > 0)
+                {
+                    const int32 Current = Pending.Pop(false);
+                    const TArray<int32>* Neighbors = BoundaryAdjacency.Find(Current);
+                    if (!Neighbors) continue;
+                    for (const int32 Neighbor : *Neighbors)
+                    {
+                        if (VisitedBoundaryVertices.Contains(Neighbor)) continue;
+                        VisitedBoundaryVertices.Add(Neighbor);
+                        Pending.Add(Neighbor);
+                    }
+                }
+            }
+            if (BoundaryComponentCount != 1) bClosedBoundary = false;
+            if (bHasNonManifoldEdge || bWindingMismatch || !bClosedBoundary)
             {
                 UE_LOG(LogTemp, Warning, TEXT("RallyCourse: accessory profile '%s' boundary is not a closed manifold loop."), *Accessory.ShapeName.ToString());
                 continue;
@@ -976,6 +1138,18 @@ void ARallyCourseActor::BuildAccessoryMesh()
                 }
             }
 
+            if (SideSign < 0)
+            {
+                for (int32 Index = 0; Index + 2 < Indices.Num(); Index += 3)
+                {
+                    Swap(Indices[Index + 1], Indices[Index + 2]);
+                }
+                for (FVector& AccumulatedNormal : NormalAccumulation)
+                {
+                    AccumulatedNormal *= -1.0f;
+                }
+            }
+
             TArray<FVector> Normals;
             Normals.Reserve(NormalAccumulation.Num());
             for (const FVector& AccumulatedNormal : NormalAccumulation)
@@ -986,7 +1160,7 @@ void ARallyCourseActor::BuildAccessoryMesh()
 
             if (Vertices.Num() > 0 && Indices.Num() > 0)
             {
-                AccessoryMesh->CreateMeshSection(SectionIndex, Vertices, Indices, Normals, UV0, {}, {}, true);
+                AccessoryMesh->CreateMeshSection(SectionIndex, Vertices, Indices, Normals, UV0, {}, {}, false);
                 AccessoryMesh->SetMaterial(SectionIndex, Accessory.Material);
                 ++SectionIndex;
             }

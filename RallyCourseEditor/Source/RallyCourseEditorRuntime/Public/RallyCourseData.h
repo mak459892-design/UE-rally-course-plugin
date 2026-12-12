@@ -6,6 +6,7 @@
 
 class UStaticMesh;
 class UPhysicalMaterial;
+class UMaterialInterface;
 
 UENUM(BlueprintType)
 enum class ERallyInterpolationMode : uint8
