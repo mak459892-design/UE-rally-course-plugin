@@ -33,11 +33,17 @@ public:
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Course|Generated")
     TObjectPtr<UProceduralMeshComponent> AccessoryMesh;
 
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Course|Generated")
+    TObjectPtr<UProceduralMeshComponent> JunctionMesh;
+
     UPROPERTY(Transient, VisibleAnywhere, BlueprintReadOnly, Category="Course|Physics")
     TObjectPtr<UPhysicalMaterial> GeneratedPhysicalMaterial;
 
     UPROPERTY(Transient, VisibleAnywhere, BlueprintReadOnly, Category="Course|Physics")
     TArray<TObjectPtr<UProceduralMeshComponent>> SegmentCollisionMeshes;
+
+    UPROPERTY(Transient, VisibleAnywhere, BlueprintReadOnly, Category="Course|Physics")
+    TArray<TObjectPtr<UProceduralMeshComponent>> JunctionCollisionMeshes;
 
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Course")
     TObjectPtr<URallyCourseData> CourseData;
@@ -80,6 +86,7 @@ private:
     void UpdateAutoTangents();
     void RebuildSplineFromNodes();
     void BuildRoadMesh();
+    void BuildJunctionMesh();
     void BuildLaneMesh();
     void BuildAccessoryMesh();
     void BuildSegmentCollisionMeshes();

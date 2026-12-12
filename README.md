@@ -10,7 +10,7 @@ UE5.4向けのラリーコース制作プラグインです。道路の中心線
 
 分岐・閉路で順序が一意でない場合に対応するため、`URallyCourseData::TraversalSegmentOrder` を追加しました。この配列にSegment GUIDを指定すると、接続可能な範囲でその順序を優先し、未指定Segmentは接続関係、`TraversalStartSegmentId`、GUID文字列順の決定的フォールバックで補完します。未知GUID、重複、接続不整合は警告してフォールバックします。TSetの列挙順には依存しません。
 
-物理マテリアルはRoadMesh全体の平均値で上書きしません。表示用RoadMeshはCollision無効とし、Segmentごとの非表示Collision ProceduralMeshを生成します。`FRallyRoadSettings::PhysicalMaterial` はSegment単位で解決し、Segment内に複数のPoint物理マテリアルを混在させる場合は、CollisionMeshへは最初に有効なアセットが適用されます。未指定の場合だけ、Segment内のFriction平均値からランタイム `UPhysicalMaterial` を生成します。Point位置ごとの数値摩擦は `GetFrictionAtSegmentAlpha` で取得できます。
+物理マテリアルはRoadMesh全体の平均値で上書きしません。表示用RoadMeshはCollision無効とし、Segmentごとの非表示Collision ProceduralMeshを生成します。`FRallyRoadSettings::PhysicalMaterial` がSegment全体で一つに統一されている場合だけ、そのアセットを適用します。Segment内でPointの物理マテリアルが混在する場合、または指定あり／未指定が混在する場合は、全Point境界と区間中点を検査して混在を検出し、誤ったアセットの全面適用を避け、サンプルしたFriction平均値からランタイム `UPhysicalMaterial` を生成して警告します。Junctionでも同じ混在時フォールバックを行い、Collisionパッチ自体は維持します。Point位置ごとの数値摩擦は `GetFrictionAtSegmentAlpha` で取得できます。
 
 付属物は断面三角形の3辺すべてを押し出す方式を廃止しました。断面頂点を位置溶接し、三角形エッジの出現回数を数えて、1回だけ現れる外周エッジだけをSegment沿いに押し出します。開始・終了位置では断面三角形をキャップとして追加し、`bGenerateEndCaps` で端面生成を切り替えられます。
 
@@ -18,7 +18,7 @@ UE5.4向けのラリーコース制作プラグインです。道路の中心線
 
 ## 主な機能
 
-車線の点線パターンは、Segment内だけでなく次Segmentへ進む累積距離も曲線弧長で加算します。クラウンは横断方向を分割した道路頂点へ適用し、Roughnessはコース全体の曲線実距離を入力にした決定的Perlin Noiseで生成します。道路と車線の三角形winding、法線、ローカル座標変換も統一しています。車線はSolid、Dashed、Double、車線幅、高さ、左右位置、点線長、点線間隔、マテリアル、車線数変更区間の連続的な境界移動に対応します。
+車線の点線パターンは、Segment内だけでなく次Segmentへ進む累積距離も曲線弧長で加算します。クラウンは横断方向を分割した道路頂点へ適用し、Roughnessはコース全体の曲線実距離を入力にした決定的Perlin Noiseで生成します。道路と車線の三角形winding、法線、ローカル座標変換も統一しています。車線はSolid、Dashed、Double、車線幅、高さ、左右位置、点線長、点線間隔、マテリアル、車線数変更区間の連続的な境界移動に対応します。3本以上のSegmentが同一Nodeへ接続する場合は、接続端部を覆うJunctionMeshとCollisionパッチを生成します。
 
 最初のPointより手前では、SegmentのBaseSettings／Base LaneSettingsから最初のPointへ補間し、最後のPointより後ろは最後のPoint設定を維持します。通常の付属物は `FRallyAccessorySettings` の `ImportedProfile` に指定したStatic MeshのLOD0断面を使用し、ProfileのYを道路横方向、Zを高さ方向として、左右、道路端からの距離、高さ、スケール、生成開始／終了位置、マテリアルを反映します。`Category=Fence` かつ `PostMesh` を指定した場合は、断面押し出しではなく弧長ベースで柱を配置し、`PostSpacing` と `PostHeight` を反映します。
 
@@ -27,5 +27,7 @@ UE5.4向けのラリーコース制作プラグインです。道路の中心線
 道路周辺の地形生成と、割れ目・ひび割れの生成は今回も実装対象外です。断面形状のFBX／OBJ／glTFインポートUI、断面形状ライブラリ、3Dビューポート上のNode／Pointハンドルは次段階です。現在はUEへインポート済みのStatic Meshを断面アセットとして指定してください。
 
 Fence柱の基本配置は実装済みですが、Fenceの横桟、柱ごとの個別Collision、標識・反射ポールなどのその他の離散配置型付属物は未完成です。今後は `Sidewalk`／`RetainingWall`／`Curb`／連続レールを断面押し出し系、Fence柱・標識・反射ポールを弧長ベースのStatic Mesh配置系として拡張します。
+
+JunctionMeshは現段階ではNode周辺の境界パッチ方式です。急角度・自己交差・大きく異なる高さやバンクを持つ交差点では生成を警告付きで拒否する場合があります。道路端のトリミング、交差点専用の車線マーキング、複雑な多レベル交差は次段階です。分岐・交差点の安定化後、UE5.9向けのAPI／Build.cs／プラグイン定義へ移行し、PCG FrameworkとWorld PartitionのData Layer／HLOD連携を使った周辺植生・岩・小物などのオープンワールド生成を追加します。地形そのもののLandscape生成・編集はその段階で実装します。
 
 UE本体がない環境ではUnrealHeaderToolと実コンパイルを実行できません。導入後はUE5.4のC++ EditorターゲットをビルドしてAPI差分を確認してください。

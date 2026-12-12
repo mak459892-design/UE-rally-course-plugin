@@ -101,6 +101,8 @@ ARallyCourseActor::ARallyCourseActor()
     LaneMesh->SetupAttachment(Root);
     AccessoryMesh = CreateDefaultSubobject<UProceduralMeshComponent>(TEXT("AccessoryMesh"));
     AccessoryMesh->SetupAttachment(Root);
+    JunctionMesh = CreateDefaultSubobject<UProceduralMeshComponent>(TEXT("JunctionMesh"));
+    JunctionMesh->SetupAttachment(Root);
 }
 
 void ARallyCourseActor::RebuildCourse()
@@ -117,6 +119,7 @@ void ARallyCourseActor::RebuildRoadOnly()
 {
     RebuildSplineFromNodes();
     BuildRoadMesh();
+    BuildJunctionMesh();
     BuildSegmentCollisionMeshes();
     ApplyGeneratedPhysicalMaterial();
 }
@@ -641,6 +644,264 @@ void ARallyCourseActor::BuildRoadMesh()
     if (Vertices.Num() > 0) RoadMesh->CreateMeshSection(0, Vertices, Indices, Normals, UV0, {}, {}, false);
 }
 
+void ARallyCourseActor::BuildJunctionMesh()
+{
+    if (!JunctionMesh) return;
+    JunctionMesh->ClearAllMeshSections();
+    JunctionMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    for (UProceduralMeshComponent* CollisionMesh : JunctionCollisionMeshes)
+    {
+        if (CollisionMesh) CollisionMesh->DestroyComponent();
+    }
+    JunctionCollisionMeshes.Reset();
+    if (!CourseData) return;
+
+    struct FJunctionBoundaryPoint
+    {
+        FVector WorldPosition = FVector::ZeroVector;
+        float Angle = 0.0f;
+    };
+
+    int32 SectionIndex = 0;
+    for (const FRallyCourseNode& Node : CourseData->Nodes)
+    {
+        TArray<FJunctionBoundaryPoint> Boundary;
+        int32 IncidentSegmentCount = 0;
+        UPhysicalMaterial* JunctionPhysicalMaterial = nullptr;
+        bool bMixedPhysicalMaterials = false;
+        bool bSawPhysicalMaterial = false;
+        bool bSawUnspecifiedPhysicalMaterial = false;
+        float JunctionFrictionSum = 0.0f;
+        int32 JunctionFrictionCount = 0;
+        float MinEndpointZ = TNumericLimits<float>::Max();
+        float MaxEndpointZ = TNumericLimits<float>::Lowest();
+        float MinBankAngle = TNumericLimits<float>::Max();
+        float MaxBankAngle = TNumericLimits<float>::Lowest();
+        for (const FRallyCourseSegment& Segment : CourseData->Segments)
+        {
+            const bool bIsStart = Segment.StartNodeId == Node.Id;
+            const bool bIsEnd = Segment.EndNodeId == Node.Id;
+            if (!bIsStart && !bIsEnd) continue;
+            if (bIsStart && bIsEnd) continue;
+            ++IncidentSegmentCount;
+
+            const float Alpha = bIsStart ? 0.0f : 1.0f;
+            FVector Location, Forward, Right;
+            if (!GetSegmentFrame(Segment, Alpha, Location, Forward, Right)) continue;
+            const FRallyRoadSettings Settings = EvaluateSettings(Segment, Alpha);
+            TArray<float> MaterialProbeAlphas = { 0.0f, 1.0f };
+            for (const FRallyCoursePoint& Point : CourseData->Points)
+            {
+                if (Point.SegmentId == Segment.Id) MaterialProbeAlphas.Add(FMath::Clamp(Point.Alpha, 0.0f, 1.0f));
+            }
+            MaterialProbeAlphas.Sort();
+            for (int32 ProbeIndex = 0; ProbeIndex < MaterialProbeAlphas.Num(); ++ProbeIndex)
+            {
+                const FRallyRoadSettings ProbeSettings = EvaluateSettings(Segment, MaterialProbeAlphas[ProbeIndex]);
+                bSawPhysicalMaterial |= ProbeSettings.PhysicalMaterial != nullptr;
+                bSawUnspecifiedPhysicalMaterial |= ProbeSettings.PhysicalMaterial == nullptr;
+                if (!JunctionPhysicalMaterial && ProbeSettings.PhysicalMaterial) JunctionPhysicalMaterial = ProbeSettings.PhysicalMaterial;
+                else if (JunctionPhysicalMaterial && ProbeSettings.PhysicalMaterial && JunctionPhysicalMaterial != ProbeSettings.PhysicalMaterial) bMixedPhysicalMaterials = true;
+                JunctionFrictionSum += ProbeSettings.Friction;
+                ++JunctionFrictionCount;
+                if (ProbeIndex + 1 < MaterialProbeAlphas.Num())
+                {
+                    const FRallyRoadSettings MidSettings = EvaluateSettings(Segment, (MaterialProbeAlphas[ProbeIndex] + MaterialProbeAlphas[ProbeIndex + 1]) * 0.5f);
+                    bSawPhysicalMaterial |= MidSettings.PhysicalMaterial != nullptr;
+                    bSawUnspecifiedPhysicalMaterial |= MidSettings.PhysicalMaterial == nullptr;
+                    if (!JunctionPhysicalMaterial && MidSettings.PhysicalMaterial) JunctionPhysicalMaterial = MidSettings.PhysicalMaterial;
+                    else if (JunctionPhysicalMaterial && MidSettings.PhysicalMaterial && JunctionPhysicalMaterial != MidSettings.PhysicalMaterial) bMixedPhysicalMaterials = true;
+                    JunctionFrictionSum += MidSettings.Friction;
+                    ++JunctionFrictionCount;
+                }
+            }
+            MinEndpointZ = FMath::Min(MinEndpointZ, Location.Z);
+            MaxEndpointZ = FMath::Max(MaxEndpointZ, Location.Z);
+            MinBankAngle = FMath::Min(MinBankAngle, Settings.BankAngle);
+            MaxBankAngle = FMath::Max(MaxBankAngle, Settings.BankAngle);
+            const float HalfWidth = FMath::Max(1.0f, Settings.Width * 0.5f);
+            const FVector BankedRight = FQuat(Forward, FMath::DegreesToRadians(Settings.BankAngle)).RotateVector(Right).GetSafeNormal();
+            const FVector SurfaceUp = FVector::CrossProduct(Forward, BankedRight).GetSafeNormal();
+            const FVector AwayDirection = (bIsStart ? Forward : -Forward).GetSafeNormal();
+            const FVector2D Direction2D(AwayDirection.X, AwayDirection.Y);
+            if (Direction2D.IsNearlyZero()) continue;
+
+            const FVector LeftPosition = Location - BankedRight * HalfWidth
+                + SurfaceUp * RallyCoursePrivate::CrownOffset(Settings.Crown, -1.0f, -HalfWidth);
+            const FVector RightPosition = Location + BankedRight * HalfWidth
+                + SurfaceUp * RallyCoursePrivate::CrownOffset(Settings.Crown, 1.0f, HalfWidth);
+            const float BaseAngle = FMath::Atan2(Direction2D.Y, Direction2D.X);
+            Boundary.Add({ LeftPosition, BaseAngle - HALF_PI });
+            Boundary.Add({ RightPosition, BaseAngle + HALF_PI });
+        }
+
+        if (IncidentSegmentCount < 3 || Boundary.Num() < 6) continue;
+        auto Orientation2D = [](const FVector2D& A, const FVector2D& B, const FVector2D& C)
+        {
+            return (B.X - A.X) * (C.Y - A.Y) - (B.Y - A.Y) * (C.X - A.X);
+        };
+        auto OnSegment = [](const FVector2D& A, const FVector2D& P, const FVector2D& B)
+        {
+            return P.X >= FMath::Min(A.X, B.X) - KINDA_SMALL_NUMBER && P.X <= FMath::Max(A.X, B.X) + KINDA_SMALL_NUMBER &&
+                   P.Y >= FMath::Min(A.Y, B.Y) - KINDA_SMALL_NUMBER && P.Y <= FMath::Max(A.Y, B.Y) + KINDA_SMALL_NUMBER;
+        };
+        auto SegmentsIntersect = [&Orientation2D, &OnSegment](const FVector2D& A, const FVector2D& B, const FVector2D& C, const FVector2D& D)
+        {
+            const float AB_C = Orientation2D(A, B, C);
+            const float AB_D = Orientation2D(A, B, D);
+            const float CD_A = Orientation2D(C, D, A);
+            const float CD_B = Orientation2D(C, D, B);
+            const bool bProper = ((AB_C > KINDA_SMALL_NUMBER && AB_D < -KINDA_SMALL_NUMBER) || (AB_C < -KINDA_SMALL_NUMBER && AB_D > KINDA_SMALL_NUMBER)) &&
+                ((CD_A > KINDA_SMALL_NUMBER && CD_B < -KINDA_SMALL_NUMBER) || (CD_A < -KINDA_SMALL_NUMBER && CD_B > KINDA_SMALL_NUMBER));
+            return bProper || (FMath::Abs(AB_C) <= KINDA_SMALL_NUMBER && OnSegment(A, C, B)) ||
+                (FMath::Abs(AB_D) <= KINDA_SMALL_NUMBER && OnSegment(A, D, B)) ||
+                (FMath::Abs(CD_A) <= KINDA_SMALL_NUMBER && OnSegment(C, A, D)) ||
+                (FMath::Abs(CD_B) <= KINDA_SMALL_NUMBER && OnSegment(C, B, D));
+        };
+        FVector JunctionCenter = FVector::ZeroVector;
+        for (const FJunctionBoundaryPoint& Point : Boundary) JunctionCenter += Point.WorldPosition;
+        JunctionCenter /= static_cast<float>(Boundary.Num());
+        Boundary.Sort([&JunctionCenter](const FJunctionBoundaryPoint& A, const FJunctionBoundaryPoint& B)
+        {
+            const float AngleA = FMath::Atan2(A.WorldPosition.Y - JunctionCenter.Y, A.WorldPosition.X - JunctionCenter.X);
+            const float AngleB = FMath::Atan2(B.WorldPosition.Y - JunctionCenter.Y, B.WorldPosition.X - JunctionCenter.X);
+            return AngleA == AngleB ? A.WorldPosition.SizeSquared2D() < B.WorldPosition.SizeSquared2D() : AngleA < AngleB;
+        });
+        bool bSelfIntersecting = false;
+        for (int32 AIndex = 0; AIndex < Boundary.Num() && !bSelfIntersecting; ++AIndex)
+        {
+            const FVector2D A(Boundary[AIndex].WorldPosition.X, Boundary[AIndex].WorldPosition.Y);
+            const FVector2D B(Boundary[(AIndex + 1) % Boundary.Num()].WorldPosition.X, Boundary[(AIndex + 1) % Boundary.Num()].WorldPosition.Y);
+            for (int32 BIndex = AIndex + 2; BIndex < Boundary.Num(); ++BIndex)
+            {
+                if (BIndex == (AIndex + Boundary.Num() - 1) % Boundary.Num()) continue;
+                const FVector2D C(Boundary[BIndex].WorldPosition.X, Boundary[BIndex].WorldPosition.Y);
+                const FVector2D D(Boundary[(BIndex + 1) % Boundary.Num()].WorldPosition.X, Boundary[(BIndex + 1) % Boundary.Num()].WorldPosition.Y);
+                if (SegmentsIntersect(A, B, C, D))
+                {
+                    bSelfIntersecting = true;
+                    break;
+                }
+            }
+        }
+        if (bSelfIntersecting)
+        {
+            UE_LOG(LogTemp, Warning, TEXT("RallyCourse: skipped self-intersecting junction at node %s."), *Node.Id.ToString());
+            continue;
+        }
+
+        constexpr float MaxEndpointHeightDifference = 10.0f;
+        constexpr float MaxEndpointBankDifference = 30.0f;
+        if (MaxEndpointZ - MinEndpointZ > MaxEndpointHeightDifference || MaxBankAngle - MinBankAngle > MaxEndpointBankDifference)
+        {
+            UE_LOG(LogTemp, Warning, TEXT("RallyCourse: skipped junction at node %s because connected endpoint height/bank differs beyond tolerance."), *Node.Id.ToString());
+            continue;
+        }
+        const bool bUseGeneratedJunctionMaterial = bMixedPhysicalMaterials || (bSawPhysicalMaterial && bSawUnspecifiedPhysicalMaterial);
+        if (bUseGeneratedJunctionMaterial)
+        {
+            UE_LOG(LogTemp, Warning, TEXT("RallyCourse: junction at node %s uses average friction because connected segments use mixed physical materials."), *Node.Id.ToString());
+        }
+
+        TArray<FVector> WorldVertices;
+        TArray<int32> Indices;
+        TArray<FVector> Normals;
+        TArray<FVector2D> UV0;
+        int32 TurnSign = 0;
+        bool bConvexBoundary = true;
+        for (int32 Index = 0; Index < Boundary.Num(); ++Index)
+        {
+            const FVector& A = Boundary[Index].WorldPosition;
+            const FVector& B = Boundary[(Index + 1) % Boundary.Num()].WorldPosition;
+            const FVector& C = Boundary[(Index + 2) % Boundary.Num()].WorldPosition;
+            const float Turn = (B.X - A.X) * (C.Y - B.Y) - (B.Y - A.Y) * (C.X - B.X);
+            if (FMath::Abs(Turn) <= KINDA_SMALL_NUMBER)
+            {
+                bConvexBoundary = false;
+                break;
+            }
+            const int32 CurrentSign = Turn > 0.0f ? 1 : -1;
+            if (TurnSign == 0) TurnSign = CurrentSign;
+            else if (TurnSign != CurrentSign) bConvexBoundary = false;
+        }
+        if (!bConvexBoundary)
+        {
+            UE_LOG(LogTemp, Warning, TEXT("RallyCourse: skipped non-convex junction at node %s."), *Node.Id.ToString());
+            continue;
+        }
+        WorldVertices.Add(JunctionCenter);
+        for (const FJunctionBoundaryPoint& Point : Boundary) WorldVertices.Add(Point.WorldPosition);
+        float SignedArea = 0.0f;
+        for (int32 Index = 0; Index < Boundary.Num(); ++Index)
+        {
+            const FVector& A = Boundary[Index].WorldPosition;
+            const FVector& B = Boundary[(Index + 1) % Boundary.Num()].WorldPosition;
+            SignedArea += A.X * B.Y - B.X * A.Y;
+        }
+        for (int32 Index = 0; Index < Boundary.Num(); ++Index)
+        {
+            const int32 A = 1 + Index;
+            const int32 B = 1 + ((Index + 1) % Boundary.Num());
+            if (SignedArea >= 0.0f) Indices.Append({ 0, A, B });
+            else Indices.Append({ 0, B, A });
+        }
+        TArray<FVector> WorldNormals;
+        WorldNormals.SetNumZeroed(WorldVertices.Num());
+        bool bDegenerateTriangle = false;
+        for (int32 Index = 0; Index + 2 < Indices.Num(); Index += 3)
+        {
+            const FVector FaceNormal = FVector::CrossProduct(WorldVertices[Indices[Index + 1]] - WorldVertices[Indices[Index]], WorldVertices[Indices[Index + 2]] - WorldVertices[Indices[Index]]);
+            if (FaceNormal.SizeSquared() <= KINDA_SMALL_NUMBER)
+            {
+                bDegenerateTriangle = true;
+                break;
+            }
+            const FVector Normal = FaceNormal.GetSafeNormal();
+            WorldNormals[Indices[Index]] += Normal;
+            WorldNormals[Indices[Index + 1]] += Normal;
+            WorldNormals[Indices[Index + 2]] += Normal;
+        }
+        if (bDegenerateTriangle) continue;
+        if (Indices.Num() > 0 && FVector::DotProduct(WorldNormals[Indices[0]], FVector::UpVector) < 0.0f)
+        {
+            for (int32 Index = 0; Index + 2 < Indices.Num(); Index += 3) Swap(Indices[Index + 1], Indices[Index + 2]);
+            for (FVector& Normal : WorldNormals) Normal *= -1.0f;
+        }
+        Normals.SetNum(WorldVertices.Num());
+        UV0.SetNum(WorldVertices.Num());
+        for (int32 VertexIndex = 0; VertexIndex < WorldVertices.Num(); ++VertexIndex)
+        {
+            Normals[VertexIndex] = RallyCoursePrivate::ToLocalNormal(JunctionMesh, WorldNormals[VertexIndex].IsNearlyZero() ? FVector::UpVector : WorldNormals[VertexIndex].GetSafeNormal());
+            UV0[VertexIndex] = FVector2D(WorldVertices[VertexIndex].X * 0.01f, WorldVertices[VertexIndex].Y * 0.01f);
+            WorldVertices[VertexIndex] = RallyCoursePrivate::ToLocalPosition(JunctionMesh, WorldVertices[VertexIndex]);
+        }
+        if (Indices.Num() > 0)
+        {
+            JunctionMesh->CreateMeshSection(SectionIndex, WorldVertices, Indices, Normals, UV0, {}, {}, false);
+            UProceduralMeshComponent* JunctionCollision = NewObject<UProceduralMeshComponent>(this);
+            JunctionCollision->SetupAttachment(Root);
+            JunctionCollision->RegisterComponent();
+            JunctionCollision->SetVisibility(false);
+            JunctionCollision->SetHiddenInGame(true);
+            JunctionCollision->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+            JunctionCollision->CreateMeshSection(0, WorldVertices, Indices, Normals, UV0, {}, {}, true);
+            if (JunctionPhysicalMaterial && !bUseGeneratedJunctionMaterial)
+            {
+                JunctionCollision->SetPhysMaterialOverride(JunctionPhysicalMaterial);
+            }
+            else
+            {
+                UPhysicalMaterial* GeneratedJunctionMaterial = NewObject<UPhysicalMaterial>(JunctionCollision, NAME_None, RF_Transient);
+                GeneratedJunctionMaterial->Friction = FMath::Clamp(JunctionFrictionCount > 0 ? JunctionFrictionSum / JunctionFrictionCount : 0.8f, 0.0f, 4.0f);
+                JunctionCollision->SetPhysMaterialOverride(GeneratedJunctionMaterial);
+            }
+            JunctionCollisionMeshes.Add(JunctionCollision);
+            ++SectionIndex;
+        }
+    }
+    JunctionMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+}
+
 void ARallyCourseActor::BuildSegmentCollisionMeshes()
 {
     RoadMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
@@ -727,16 +988,60 @@ void ARallyCourseActor::BuildSegmentCollisionMeshes()
             CollisionMesh->CreateMeshSection(0, Vertices, Indices, Normals, UV0, {}, {}, true);
             float FrictionSum = 0.0f;
             UPhysicalMaterial* AssignedPhysicalMaterial = nullptr;
+            bool bMixedPhysicalMaterials = false;
+            bool bSawPhysicalMaterial = false;
+            bool bSawUnspecifiedPhysicalMaterial = false;
+            TArray<float> MaterialProbeAlphas = { 0.0f, 1.0f };
+            if (CourseData)
+            {
+                for (const FRallyCoursePoint& Point : CourseData->Points)
+                {
+                    if (Point.SegmentId == Segment.Id) MaterialProbeAlphas.Add(FMath::Clamp(Point.Alpha, 0.0f, 1.0f));
+                }
+            }
+            MaterialProbeAlphas.Sort();
             for (int32 SampleIndex = 0; SampleIndex <= 4; ++SampleIndex)
             {
                 const FRallyRoadSettings SampleSettings = EvaluateSettings(Segment, static_cast<float>(SampleIndex) / 4.0f);
                 FrictionSum += SampleSettings.Friction;
+                bSawPhysicalMaterial |= SampleSettings.PhysicalMaterial != nullptr;
+                bSawUnspecifiedPhysicalMaterial |= SampleSettings.PhysicalMaterial == nullptr;
                 if (!AssignedPhysicalMaterial && SampleSettings.PhysicalMaterial)
                 {
                     AssignedPhysicalMaterial = SampleSettings.PhysicalMaterial;
                 }
+                else if (AssignedPhysicalMaterial && SampleSettings.PhysicalMaterial && AssignedPhysicalMaterial != SampleSettings.PhysicalMaterial)
+                {
+                    bMixedPhysicalMaterials = true;
+                }
             }
-            if (AssignedPhysicalMaterial)
+            for (const float BoundaryAlpha : MaterialProbeAlphas)
+            {
+                const FRallyRoadSettings BoundarySettings = EvaluateSettings(Segment, BoundaryAlpha);
+                bSawPhysicalMaterial |= BoundarySettings.PhysicalMaterial != nullptr;
+                bSawUnspecifiedPhysicalMaterial |= BoundarySettings.PhysicalMaterial == nullptr;
+                if (!AssignedPhysicalMaterial && BoundarySettings.PhysicalMaterial) AssignedPhysicalMaterial = BoundarySettings.PhysicalMaterial;
+                else if (AssignedPhysicalMaterial && BoundarySettings.PhysicalMaterial && AssignedPhysicalMaterial != BoundarySettings.PhysicalMaterial) bMixedPhysicalMaterials = true;
+            }
+            for (int32 ProbeIndex = 0; ProbeIndex + 1 < MaterialProbeAlphas.Num(); ++ProbeIndex)
+            {
+                const float LeftAlpha = MaterialProbeAlphas[ProbeIndex];
+                const float RightAlpha = MaterialProbeAlphas[ProbeIndex + 1];
+                const float ProbeAlpha = (LeftAlpha + RightAlpha) * 0.5f;
+                const FRallyRoadSettings ProbeSettings = EvaluateSettings(Segment, ProbeAlpha);
+                bSawPhysicalMaterial |= ProbeSettings.PhysicalMaterial != nullptr;
+                bSawUnspecifiedPhysicalMaterial |= ProbeSettings.PhysicalMaterial == nullptr;
+                if (!AssignedPhysicalMaterial && ProbeSettings.PhysicalMaterial) AssignedPhysicalMaterial = ProbeSettings.PhysicalMaterial;
+                else if (AssignedPhysicalMaterial && ProbeSettings.PhysicalMaterial && AssignedPhysicalMaterial != ProbeSettings.PhysicalMaterial) bMixedPhysicalMaterials = true;
+            }
+            if (bMixedPhysicalMaterials || (bSawPhysicalMaterial && bSawUnspecifiedPhysicalMaterial))
+            {
+                UPhysicalMaterial* SegmentPhysicalMaterial = NewObject<UPhysicalMaterial>(CollisionMesh, NAME_None, RF_Transient);
+                SegmentPhysicalMaterial->Friction = FMath::Clamp(FrictionSum / 5.0f, 0.0f, 4.0f);
+                CollisionMesh->SetPhysMaterialOverride(SegmentPhysicalMaterial);
+                UE_LOG(LogTemp, Warning, TEXT("RallyCourse: segment %s has mixed physical materials; using sampled average friction for collision."), *Segment.Id.ToString());
+            }
+            else if (AssignedPhysicalMaterial)
             {
                 CollisionMesh->SetPhysMaterialOverride(AssignedPhysicalMaterial);
             }
