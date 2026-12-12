@@ -38,7 +38,7 @@ UE5.9のConcave Hull、Mesh PartitionとPCG連携改善を利用できるグラ�
 
 ## 対象外
 
-3Dビューポート上のNode／Pointハンドル、割れ目・ひび割れの生成は次段階です。`Import Section Shape Files` からFBX／OBJ／glTF／glBをUEのインポーター経由で取り込み、`SectionShapeLibrary` に登録できます。現在は登録済みStatic Meshを各付属物の断面アセットとして指定してください。`ERallyAccessoryCategory::Drainage` は歩道・カーブと同じ連続断面押し出し系で、Segmentごとの `Accessories` エントリにより区間、左右、断面、幅、高さを変更できます。
+3Dビューポート上では、Nodeを黄色、PointをシアンのEditorハンドルとして表示します。現在は可視化までで、ドラッグ移動と専用Undo操作は次段階です。割れ目・ひび割れの生成は次段階です。`Import Section Shape Files` からFBX／OBJ／glTF／glBをUEのインポーター経由で取り込み、`SectionShapeLibrary` に登録できます。現在は登録済みStatic Meshを各付属物の断面アセットとして指定してください。`ERallyAccessoryCategory::Drainage` は歩道・カーブと同じ連続断面押し出し系で、Segmentごとの `Accessories` エントリにより区間、左右、断面、幅、高さを変更できます。
 
 Fence柱の基本配置と、Sidewalk／Drainage／RetainingWall／Curb／GuardRailの連続断面押し出しは実装済みです。盛土は法面比率と地質レイヤーごとの厚さ・マテリアルを持つ断面メッシュとして生成できます。Fenceの横桟、柱ごとの個別Collision、標識・反射ポールなどのその他の離散配置型付属物は未完成です。今後はFence横桟、標識、反射ポールを弧長ベースのStatic Mesh配置系として拡張します。
 

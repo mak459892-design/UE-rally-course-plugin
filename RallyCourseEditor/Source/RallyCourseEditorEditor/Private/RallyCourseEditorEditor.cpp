@@ -9,6 +9,9 @@
 #include "Widgets/Text/STextBlock.h"
 #include "Widgets/Input/SButton.h"
 
+void RegisterRallyCourseHandleVisualizer();
+void UnregisterRallyCourseHandleVisualizer();
+
 static const FName RallyCourseEditorTabName(TEXT("RallyCourseEditorTab"));
 
 static FReply RebuildSelectedCourse()
@@ -50,6 +53,7 @@ static TSharedRef<SDockTab> SpawnRallyCourseTab(const FSpawnTabArgs&)
 
 void FRallyCourseEditorEditorModule::StartupModule()
 {
+    RegisterRallyCourseHandleVisualizer();
     FGlobalTabmanager::Get()->RegisterNomadTabSpawner(
         RallyCourseEditorTabName,
         FOnSpawnTab::CreateStatic(&SpawnRallyCourseTab))
@@ -60,6 +64,7 @@ void FRallyCourseEditorEditorModule::StartupModule()
 
 void FRallyCourseEditorEditorModule::ShutdownModule()
 {
+    UnregisterRallyCourseHandleVisualizer();
     UnregisterMenus();
     FGlobalTabmanager::Get()->UnregisterNomadTabSpawner(RallyCourseEditorTabName);
 }

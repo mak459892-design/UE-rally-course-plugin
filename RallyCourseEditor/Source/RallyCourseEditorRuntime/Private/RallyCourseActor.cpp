@@ -119,6 +119,10 @@ ARallyCourseActor::ARallyCourseActor()
     AccessoryMesh->SetupAttachment(Root);
     JunctionMesh = CreateDefaultSubobject<UProceduralMeshComponent>(TEXT("JunctionMesh"));
     JunctionMesh->SetupAttachment(Root);
+    EditorHandleComponent = CreateDefaultSubobject<URallyCourseHandleComponent>(TEXT("EditorHandleComponent"));
+    EditorHandleComponent->SetupAttachment(Root);
+    EditorHandleComponent->SetHiddenInGame(true);
+    EditorHandleComponent->SetVisibility(true);
     EnvironmentGenerationBounds = CreateDefaultSubobject<UBoxComponent>(TEXT("EnvironmentGenerationBounds"));
     EnvironmentGenerationBounds->SetupAttachment(Root);
     EnvironmentGenerationBounds->SetCollisionEnabled(ECollisionEnabled::NoCollision);

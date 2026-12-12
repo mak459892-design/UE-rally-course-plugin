@@ -8,6 +8,7 @@
 #include "UObject/UnrealType.h"
 #include "Misc/Paths.h"
 #include "RallyCourseData.h"
+#include "RallyCourseHandleComponent.h"
 #include "RallyCourseActor.generated.h"
 
 class UPhysicalMaterial;
@@ -58,6 +59,9 @@ public:
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Course|Generated")
     TObjectPtr<UProceduralMeshComponent> JunctionMesh;
 
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Course|Editing")
+    TObjectPtr<URallyCourseHandleComponent> EditorHandleComponent;
+
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Course|OpenWorld")
     TObjectPtr<UBoxComponent> EnvironmentGenerationBounds;
 
@@ -78,6 +82,9 @@ public:
 
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Course|Generation")
     int32 SamplesPerSegment = 16;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Course|Editing")
+    bool bShowEditorHandles = true;
 
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Course|Accessories|Profile Library")
     TArray<TObjectPtr<UStaticMesh>> SectionShapeLibrary;
