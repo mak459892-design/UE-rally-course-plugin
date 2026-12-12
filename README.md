@@ -20,12 +20,12 @@ UE5.4向けのラリーコース制作プラグインです。道路の中心線
 
 車線の点線パターンは、Segment内だけでなく次Segmentへ進む累積距離も曲線弧長で加算します。クラウンは横断方向を分割した道路頂点へ適用し、Roughnessはコース全体の曲線実距離を入力にした決定的Perlin Noiseで生成します。道路と車線の三角形winding、法線、ローカル座標変換も統一しています。車線はSolid、Dashed、Double、車線幅、高さ、左右位置、点線長、点線間隔、マテリアル、車線数変更区間の連続的な境界移動に対応します。
 
-最初のPointより手前では、SegmentのBaseSettings／Base LaneSettingsから最初のPointへ補間し、最後のPointより後ろは最後のPoint設定を維持します。付属物は `FRallyAccessorySettings` の `ImportedProfile` に指定したStatic MeshのLOD0断面を使用し、ProfileのYを道路横方向、Zを高さ方向として、左右、道路端からの距離、高さ、スケール、生成開始／終了位置、マテリアルを反映します。ただし現在の付属物生成は全カテゴリを断面のSegment沿い連続押し出しとして扱います。
+最初のPointより手前では、SegmentのBaseSettings／Base LaneSettingsから最初のPointへ補間し、最後のPointより後ろは最後のPoint設定を維持します。通常の付属物は `FRallyAccessorySettings` の `ImportedProfile` に指定したStatic MeshのLOD0断面を使用し、ProfileのYを道路横方向、Zを高さ方向として、左右、道路端からの距離、高さ、スケール、生成開始／終了位置、マテリアルを反映します。`Category=Fence` かつ `PostMesh` を指定した場合は、断面押し出しではなく弧長ベースで柱を配置し、`PostSpacing` と `PostHeight` を反映します。
 
 ## 対象外
 
 道路周辺の地形生成と、割れ目・ひび割れの生成は今回も実装対象外です。断面形状のFBX／OBJ／glTFインポートUI、断面形状ライブラリ、3Dビューポート上のNode／Pointハンドルは次段階です。現在はUEへインポート済みのStatic Meshを断面アセットとして指定してください。
 
-`Fence`、標識、反射ポールなどの離散配置型付属物は未完成です。現状のFenceは断面押し出しとして生成されるため、柱が道路方向に連続し、柱間隔、柱ごとの高さ・配置、柱単位のCollisionを表現できません。今後は `Sidewalk`／`RetainingWall`／`Curb`／連続レールを断面押し出し系、Fence等を弧長ベースのStatic Mesh配置系に分離し、PostMesh、RailMesh、PostSpacing、PostHeight、RailCount、RailHeight等を追加する予定です。
+Fence柱の基本配置は実装済みですが、Fenceの横桟、柱ごとの個別Collision、標識・反射ポールなどのその他の離散配置型付属物は未完成です。今後は `Sidewalk`／`RetainingWall`／`Curb`／連続レールを断面押し出し系、Fence柱・標識・反射ポールを弧長ベースのStatic Mesh配置系として拡張します。
 
 UE本体がない環境ではUnrealHeaderToolと実コンパイルを実行できません。導入後はUE5.4のC++ EditorターゲットをビルドしてAPI差分を確認してください。

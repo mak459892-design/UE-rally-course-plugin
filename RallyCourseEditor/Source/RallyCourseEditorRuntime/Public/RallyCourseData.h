@@ -187,6 +187,15 @@ struct RALLYCOURSEEDITORRUNTIME_API FRallyAccessorySettings
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Accessory")
     TObjectPtr<UStaticMesh> ImportedProfile = nullptr;
 
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Accessory|Fence")
+    TObjectPtr<UStaticMesh> PostMesh = nullptr;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Accessory|Fence", meta=(ClampMin="1.0"))
+    float PostSpacing = 300.0f;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Accessory|Fence", meta=(ClampMin="1.0"))
+    float PostHeight = 100.0f;
+
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Accessory", meta=(ClampMin="-1", ClampMax="1"))
     int32 Side = 1;
 

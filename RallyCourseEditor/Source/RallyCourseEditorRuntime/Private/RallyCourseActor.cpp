@@ -874,12 +874,110 @@ void ARallyCourseActor::BuildAccessoryMesh()
         const FRallyCourseSegment& Segment = CourseData->Segments[OrderedIndex];
         for (const FRallyAccessorySettings& Accessory : Segment.Accessories)
         {
-            if (!Accessory.bEnabled || !Accessory.ImportedProfile || Accessory.EndAlpha <= Accessory.StartAlpha) continue;
+            if (!Accessory.bEnabled || Accessory.EndAlpha <= Accessory.StartAlpha) continue;
             if (Accessory.Side == 0)
             {
                 UE_LOG(LogTemp, Warning, TEXT("RallyCourse: accessory '%s' has invalid Side=0; generation skipped."), *Accessory.ShapeName.ToString());
                 continue;
             }
+            if (Accessory.Category == ERallyAccessoryCategory::Fence && Accessory.PostMesh)
+            {
+                const FStaticMeshRenderData* PostRenderData = Accessory.PostMesh->GetRenderData();
+                if (!PostRenderData || PostRenderData->LODResources.Num() == 0) continue;
+                const FStaticMeshLODResources& PostLOD = PostRenderData->LODResources[0];
+                const int32 PostVertexCount = PostLOD.VertexBuffers.PositionVertexBuffer.GetNumVertices();
+                const int32 PostIndexCount = PostLOD.IndexBuffer.GetNumIndices();
+                if (PostVertexCount == 0 || PostIndexCount < 3) continue;
+
+                float MinZ = TNumericLimits<float>::Max();
+                float MaxZ = TNumericLimits<float>::Lowest();
+                for (int32 VertexIndex = 0; VertexIndex < PostVertexCount; ++VertexIndex)
+                {
+                    MinZ = FMath::Min(MinZ, static_cast<float>(PostLOD.VertexBuffers.PositionVertexBuffer.VertexPosition(VertexIndex).Z));
+                    MaxZ = FMath::Max(MaxZ, static_cast<float>(PostLOD.VertexBuffers.PositionVertexBuffer.VertexPosition(VertexIndex).Z));
+                }
+                const float SourceHeight = FMath::Max(KINDA_SMALL_NUMBER, MaxZ - MinZ);
+                const float VerticalScale = FMath::Max(1.0f, Accessory.PostHeight) * FMath::Max(0.01f, Accessory.Scale.Y) / SourceHeight;
+                const float StartDistance = EstimateSegmentDistance(Segment, Accessory.StartAlpha);
+                const float EndDistance = EstimateSegmentDistance(Segment, Accessory.EndAlpha);
+                const float FenceLength = FMath::Max(0.0f, EndDistance - StartDistance);
+                const float PostSpacing = FMath::Max(1.0f, Accessory.PostSpacing);
+                const int32 PostCount = FenceLength > KINDA_SMALL_NUMBER
+                    ? FMath::Max(2, FMath::CeilToInt(FenceLength / PostSpacing) + 1)
+                    : 1;
+                TArray<FVector> PostVertices;
+                TArray<int32> PostIndices;
+                TArray<FVector> PostNormals;
+                TArray<FVector2D> PostUV0;
+                PostVertices.Reserve(PostCount * PostVertexCount);
+                PostNormals.Reserve(PostCount * PostVertexCount);
+                PostUV0.Reserve(PostCount * PostVertexCount);
+
+                const int32 SideSign = Accessory.Side < 0 ? -1 : 1;
+                auto AlphaAtDistance = [this, &Segment, StartDistance, EndDistance](float TargetDistance)
+                {
+                    float Low = 0.0f;
+                    float High = 1.0f;
+                    const float ClampedTarget = FMath::Clamp(TargetDistance, StartDistance, EndDistance);
+                    for (int32 Iteration = 0; Iteration < 12; ++Iteration)
+                    {
+                        const float Mid = (Low + High) * 0.5f;
+                        if (EstimateSegmentDistance(Segment, Mid) < ClampedTarget) Low = Mid;
+                        else High = Mid;
+                    }
+                    return (Low + High) * 0.5f;
+                };
+                for (int32 PostIndex = 0; PostIndex < PostCount; ++PostIndex)
+                {
+                    const float TargetDistance = StartDistance + FMath::Min(FenceLength, PostIndex * PostSpacing);
+                    const float Alpha = PostCount > 1 ? AlphaAtDistance(TargetDistance) : Accessory.StartAlpha;
+                    FVector Location, Forward, Right;
+                    if (!GetSegmentFrame(Segment, Alpha, Location, Forward, Right)) continue;
+                    const FRallyRoadSettings RoadSettings = EvaluateSettings(Segment, Alpha);
+                    const FVector BankedRight = FQuat(Forward, FMath::DegreesToRadians(RoadSettings.BankAngle)).RotateVector(Right).GetSafeNormal();
+                    const FVector SurfaceUp = FVector::CrossProduct(Forward, BankedRight).GetSafeNormal();
+                    const float EdgeOffset = static_cast<float>(SideSign) * (RoadSettings.Width * 0.5f + Accessory.RoadEdgeOffset);
+                    const int32 VertexOffset = PostVertices.Num();
+                    for (int32 VertexIndex = 0; VertexIndex < PostVertexCount; ++VertexIndex)
+                    {
+                        const FVector3f Source3f = PostLOD.VertexBuffers.PositionVertexBuffer.VertexPosition(VertexIndex);
+                        const FVector Source(Source3f);
+                        const FVector WorldVertex = Location + Forward * Source.X * Accessory.Scale.X
+                            + BankedRight * (EdgeOffset + static_cast<float>(SideSign) * Source.Y * Accessory.Scale.X)
+                            + SurfaceUp * (Accessory.HeightOffset + (Source.Z - MinZ) * VerticalScale);
+                        PostVertices.Add(RallyCoursePrivate::ToLocalPosition(AccessoryMesh, WorldVertex));
+                        PostNormals.Add(RallyCoursePrivate::ToLocalNormal(AccessoryMesh, SurfaceUp));
+                        PostUV0.Add(FVector2D(Source.X, Source.Z));
+                    }
+                    for (int32 Index = 0; Index + 2 < PostIndexCount; Index += 3)
+                    {
+                        const uint32 RawA = PostLOD.IndexBuffer.GetIndex(Index);
+                        const uint32 RawB = PostLOD.IndexBuffer.GetIndex(Index + 1);
+                        const uint32 RawC = PostLOD.IndexBuffer.GetIndex(Index + 2);
+                        if (RawA >= static_cast<uint32>(PostVertexCount) || RawB >= static_cast<uint32>(PostVertexCount) || RawC >= static_cast<uint32>(PostVertexCount)) continue;
+                        PostIndices.Append({ VertexOffset + static_cast<int32>(RawA), VertexOffset + static_cast<int32>(RawB), VertexOffset + static_cast<int32>(RawC) });
+                    }
+                }
+                if (SideSign < 0)
+                {
+                    for (int32 Index = 0; Index + 2 < PostIndices.Num(); Index += 3)
+                    {
+                        Swap(PostIndices[Index + 1], PostIndices[Index + 2]);
+                    }
+                    for (FVector& Normal : PostNormals)
+                    {
+                        Normal *= -1.0f;
+                    }
+                }
+                if (PostVertices.Num() > 0 && PostIndices.Num() > 0)
+                {
+                    AccessoryMesh->CreateMeshSection(SectionIndex, PostVertices, PostIndices, PostNormals, PostUV0, {}, {}, false);
+                    AccessoryMesh->SetMaterial(SectionIndex, Accessory.Material);
+                    ++SectionIndex;
+                }
+                continue;
+            }
+            if (!Accessory.ImportedProfile) continue;
             const FStaticMeshRenderData* RenderData = Accessory.ImportedProfile->GetRenderData();
             if (!RenderData || RenderData->LODResources.Num() == 0) continue;
 
