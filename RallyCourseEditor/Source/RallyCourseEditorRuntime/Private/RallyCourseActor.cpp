@@ -12,6 +12,11 @@
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 #include "Serialization/BufferArchive.h"
+#include "AssetRegistry/AssetRegistryModule.h"
+#include "AssetToolsModule.h"
+#include "DesktopPlatformModule.h"
+#include "IDesktopPlatform.h"
+#include "Editor.h"
 #endif
 
 namespace RallyCoursePrivate
@@ -226,6 +231,78 @@ void ARallyCourseActor::ClearEnvironment()
         EnvironmentPCGComponent->DestroyComponent();
         EnvironmentPCGComponent = nullptr;
     }
+}
+
+void ARallyCourseActor::CreateEnvironmentPCGGraphAsset()
+{
+#if WITH_EDITOR
+    FString PackagePath = EnvironmentPCGGraphAssetPath.TrimStartAndEnd();
+    if (PackagePath.IsEmpty()) PackagePath = TEXT("/Game/RallyCourse/PCG/PCG_RallyEnvironment");
+    if (!PackagePath.StartsWith(TEXT("/Game/")))
+    {
+        UE_LOG(LogTemp, Warning, TEXT("RallyCourse: PCG graph asset path must be under /Game/: %s"), *PackagePath);
+        return;
+    }
+    FString PackageName;
+    FString AssetName;
+    PackagePath.Split(TEXT("/"), &PackageName, &AssetName, ESearchCase::IgnoreCase, ESearchDir::FromEnd);
+    if (PackageName.IsEmpty() || AssetName.IsEmpty())
+    {
+        UE_LOG(LogTemp, Warning, TEXT("RallyCourse: Invalid PCG graph asset path: %s"), *PackagePath);
+        return;
+    }
+    UPackage* Package = CreatePackage(*PackagePath);
+    if (!Package) return;
+    UPCGGraph* Graph = FindObject<UPCGGraph>(Package, *AssetName);
+    if (!Graph)
+    {
+        Graph = NewObject<UPCGGraph>(Package, *AssetName, RF_Public | RF_Standalone);
+        if (!Graph) return;
+        FAssetRegistryModule::AssetCreated(Graph);
+    }
+    Package->MarkPackageDirty();
+    EnvironmentPCGGraph = Graph;
+    MarkPackageDirty();
+    UE_LOG(LogTemp, Display, TEXT("RallyCourse: PCG graph asset created or reused: %s"), *PackagePath);
+#else
+    UE_LOG(LogTemp, Warning, TEXT("RallyCourse: PCG graph asset creation is available only in an Editor build."));
+#endif
+}
+
+void ARallyCourseActor::ImportSectionShapeFiles()
+{
+#if WITH_EDITOR
+    IDesktopPlatform* DesktopPlatform = FDesktopPlatformModule::Get();
+    if (!DesktopPlatform) return;
+    TArray<FString> Filenames;
+    const FString Filter = TEXT("Section Meshes (*.fbx;*.obj;*.gltf;*.glb)|*.fbx;*.obj;*.gltf;*.glb|All Files (*.*)|*.*");
+    if (!DesktopPlatform->OpenFileDialog(nullptr, TEXT("Import Rally Section Shapes"), FPaths::ProjectDir(), TEXT(""), Filter, EFileDialogFlags::Multiple, Filenames)) return;
+    FString DestinationPath = SectionShapeImportPath.TrimStartAndEnd();
+    if (DestinationPath.IsEmpty()) DestinationPath = TEXT("/Game/RallyCourse/Profiles");
+    if (!DestinationPath.StartsWith(TEXT("/Game/")))
+    {
+        UE_LOG(LogTemp, Warning, TEXT("RallyCourse: SectionShapeImportPath must be under /Game/: %s"), *DestinationPath);
+        return;
+    }
+    const TArray<UObject*> ImportedObjects = FAssetToolsModule::GetModule().Get().ImportAssets(Filenames, DestinationPath);
+    int32 AddedCount = 0;
+    for (UObject* ImportedObject : ImportedObjects)
+    {
+        if (UStaticMesh* Mesh = Cast<UStaticMesh>(ImportedObject))
+        {
+            SectionShapeLibrary.AddUnique(Mesh);
+            ++AddedCount;
+        }
+    }
+    if (AddedCount > 0)
+    {
+        Modify();
+        MarkPackageDirty();
+        UE_LOG(LogTemp, Display, TEXT("RallyCourse: Imported %d section shape mesh(es)."), AddedCount);
+    }
+#else
+    UE_LOG(LogTemp, Warning, TEXT("RallyCourse: section shape import is available only in an Editor build."));
+#endif
 }
 
 void ARallyCourseActor::BuildEnvironmentPCG()

@@ -12,6 +12,9 @@ public class RallyCourseEditorRuntime : ModuleRules
         if (Target.bBuildEditor)
         {
             PrivateDependencyModuleNames.Add("UnrealEd");
+            PrivateDependencyModuleNames.Add("AssetRegistry");
+            PrivateDependencyModuleNames.Add("AssetTools");
+            PrivateDependencyModuleNames.Add("DesktopPlatform");
         }
     }
 }

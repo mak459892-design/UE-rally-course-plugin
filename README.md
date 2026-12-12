@@ -28,7 +28,7 @@ UE5.9向けのラリーコース制作プラグインです。道路の中心線
 
 PCGグラフ側では、Surface Sampler／Landscape入力から植生・岩・小物を生成し、道路を避けるマスクや距離条件をグラフに設定してください。UE公式のWorld Partition連携仕様に従い、生成元ActorをData LayerとHLOD Layerへ割り当て、Spawn Actor／Create Target ActorのData Layer Source TypeとHLOD Source TypeをSelfにすると、生成Actorへ同じレイヤーを継承できます。`EnvironmentDataLayerLabel` と `EnvironmentHLODLayerLabel` はプロジェクト側のレイヤー命名を記録する設定値です。Data Layerアセット自体の割り当てはUE5.9 World Settings／Data Layersウィンドウで行います。
 
-UE5.9のConcave Hull、Mesh PartitionとPCG連携改善を利用できるグラフ構成を前提にしています。World Partitionのストリーミング、Data Layer、HLODはLevel側の設定が必要です。プラグインはPCGグラフを自動生成するのではなく、ユーザーが作成したグラフを道路Actorから再生成するブリッジを提供します。
+UE5.9のConcave Hull、Mesh PartitionとPCG連携改善を利用できるグラフ構成を前提にしています。World Partitionのストリーミング、Data Layer、HLODはLevel側の設定が必要です。`Create Environment PCG Graph Asset` は `EnvironmentPCGGraphAssetPath` に空のPCGグラフアセットを作成または再利用し、Actorへ割り当てます。生成したグラフへSurface SamplerやLandscape入力を追加してから再生成してください。
 
 ## Landscape heightmap生成、道路切削、道路支持用盛土
 
@@ -38,7 +38,7 @@ UE5.9のConcave Hull、Mesh PartitionとPCG連携改善を利用できるグラ�
 
 ## 対象外
 
-PCGグラフアセットの自動作成、断面形状のFBX／OBJ／glTFインポートUI、断面形状ライブラリ、3Dビューポート上のNode／Pointハンドル、割れ目・ひび割れの生成は次段階です。現在はUEへインポート済みのStatic Meshを断面アセットとして指定してください。`ERallyAccessoryCategory::Drainage` は歩道・カーブと同じ連続断面押し出し系で、Segmentごとの `Accessories` エントリにより区間、左右、断面、幅、高さを変更できます。
+3Dビューポート上のNode／Pointハンドル、割れ目・ひび割れの生成は次段階です。`Import Section Shape Files` からFBX／OBJ／glTF／glBをUEのインポーター経由で取り込み、`SectionShapeLibrary` に登録できます。現在は登録済みStatic Meshを各付属物の断面アセットとして指定してください。`ERallyAccessoryCategory::Drainage` は歩道・カーブと同じ連続断面押し出し系で、Segmentごとの `Accessories` エントリにより区間、左右、断面、幅、高さを変更できます。
 
 Fence柱の基本配置と、Sidewalk／Drainage／RetainingWall／Curb／GuardRailの連続断面押し出しは実装済みです。盛土は法面比率と地質レイヤーごとの厚さ・マテリアルを持つ断面メッシュとして生成できます。Fenceの横桟、柱ごとの個別Collision、標識・反射ポールなどのその他の離散配置型付属物は未完成です。今後はFence横桟、標識、反射ポールを弧長ベースのStatic Mesh配置系として拡張します。
 

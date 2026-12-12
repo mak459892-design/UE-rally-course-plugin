@@ -12,6 +12,7 @@
 
 class UPhysicalMaterial;
 class UMaterialInterface;
+class UStaticMesh;
 class UPCGGraph;
 class UPCGComponent;
 class ALandscape;
@@ -78,11 +79,20 @@ public:
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Course|Generation")
     int32 SamplesPerSegment = 16;
 
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Course|Accessories|Profile Library")
+    TArray<TObjectPtr<UStaticMesh>> SectionShapeLibrary;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Course|Accessories|Profile Library")
+    FString SectionShapeImportPath = TEXT("/Game/RallyCourse/Profiles");
+
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Course|OpenWorld|PCG")
     bool bEnableEnvironmentGeneration = false;
 
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Course|OpenWorld|PCG")
     TObjectPtr<UPCGGraph> EnvironmentPCGGraph;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Course|OpenWorld|PCG")
+    FString EnvironmentPCGGraphAssetPath = TEXT("/Game/RallyCourse/PCG/PCG_RallyEnvironment");
 
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Course|OpenWorld|PCG", meta=(ClampMin="100.0"))
     float EnvironmentGenerationRadius = 50000.0f;
@@ -182,6 +192,12 @@ public:
 
     UFUNCTION(CallInEditor, BlueprintCallable, Category="Course|OpenWorld|PCG")
     void ClearEnvironment();
+
+    UFUNCTION(CallInEditor, BlueprintCallable, Category="Course|OpenWorld|PCG")
+    void CreateEnvironmentPCGGraphAsset();
+
+    UFUNCTION(CallInEditor, BlueprintCallable, Category="Course|Accessories|Profile Library")
+    void ImportSectionShapeFiles();
 
     UFUNCTION(CallInEditor, BlueprintCallable, Category="Course|OpenWorld|Landscape")
     void RebuildLandscapeHeightmap();
