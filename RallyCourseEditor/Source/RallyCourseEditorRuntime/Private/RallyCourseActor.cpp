@@ -2,6 +2,8 @@
 #include "Engine/StaticMesh.h"
 #include "PhysicsEngine/PhysicalMaterial.h"
 #include "StaticMeshResources.h"
+#include "PCGComponent.h"
+#include "PCGGraph.h"
 
 namespace RallyCoursePrivate
 {
@@ -103,16 +105,42 @@ ARallyCourseActor::ARallyCourseActor()
     AccessoryMesh->SetupAttachment(Root);
     JunctionMesh = CreateDefaultSubobject<UProceduralMeshComponent>(TEXT("JunctionMesh"));
     JunctionMesh->SetupAttachment(Root);
+    EnvironmentGenerationBounds = CreateDefaultSubobject<UBoxComponent>(TEXT("EnvironmentGenerationBounds"));
+    EnvironmentGenerationBounds->SetupAttachment(Root);
+    EnvironmentGenerationBounds->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    EnvironmentGenerationBounds->SetHiddenInGame(true);
 }
 
 void ARallyCourseActor::RebuildCourse()
 {
-    if (!CourseData) return;
+    if (!CourseData)
+    {
+        ClearEnvironment();
+        CenterlineSpline->ClearSplinePoints(false);
+        CenterlineSpline->UpdateSpline();
+        RoadMesh->ClearAllMeshSections();
+        LaneMesh->ClearAllMeshSections();
+        AccessoryMesh->ClearAllMeshSections();
+        JunctionMesh->ClearAllMeshSections();
+        JunctionMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+        for (UProceduralMeshComponent* CollisionMesh : SegmentCollisionMeshes)
+        {
+            if (CollisionMesh) CollisionMesh->DestroyComponent();
+        }
+        SegmentCollisionMeshes.Reset();
+        for (UProceduralMeshComponent* CollisionMesh : JunctionCollisionMeshes)
+        {
+            if (CollisionMesh) CollisionMesh->DestroyComponent();
+        }
+        JunctionCollisionMeshes.Reset();
+        return;
+    }
     CourseData->EnsureValidIds();
     RebuildSplineFromNodes();
     RebuildRoadOnly();
     RebuildLanesOnly();
     RebuildAccessoriesOnly();
+    RebuildEnvironment();
 }
 
 void ARallyCourseActor::RebuildRoadOnly()
@@ -134,6 +162,57 @@ void ARallyCourseActor::RebuildAccessoriesOnly()
 {
     RebuildSplineFromNodes();
     BuildAccessoryMesh();
+}
+
+void ARallyCourseActor::RebuildEnvironment()
+{
+    if (!bEnableEnvironmentGeneration || !EnvironmentPCGGraph)
+    {
+        ClearEnvironment();
+        return;
+    }
+
+    if (EnvironmentGenerationBounds)
+    {
+        const float Radius = FMath::Max(100.0f, EnvironmentGenerationRadius);
+        EnvironmentGenerationBounds->SetBoxExtent(FVector(Radius, Radius, FMath::Max(1000.0f, Radius * 0.25f)));
+    }
+
+    if (EnvironmentPCGComponent)
+    {
+        EnvironmentPCGComponent->CleanupLocal(true);
+        EnvironmentPCGComponent->SetGraph(EnvironmentPCGGraph);
+        EnvironmentPCGComponent->Generate();
+    }
+    else
+    {
+        BuildEnvironmentPCG();
+    }
+}
+
+void ARallyCourseActor::ClearEnvironment()
+{
+    if (EnvironmentPCGComponent)
+    {
+        EnvironmentPCGComponent->CleanupLocal(true);
+        RemoveInstanceComponent(EnvironmentPCGComponent);
+        EnvironmentPCGComponent->DestroyComponent();
+        EnvironmentPCGComponent = nullptr;
+    }
+}
+
+void ARallyCourseActor::BuildEnvironmentPCG()
+{
+    if (!EnvironmentPCGGraph || !GetWorld()) return;
+
+    EnvironmentPCGComponent = NewObject<UPCGComponent>(this, TEXT("RallyEnvironmentPCG"));
+    if (!EnvironmentPCGComponent) return;
+    EnvironmentPCGComponent->CreationMethod = EComponentCreationMethod::Instance;
+    AddInstanceComponent(EnvironmentPCGComponent);
+    EnvironmentPCGComponent->SetupAttachment(Root);
+    EnvironmentPCGComponent->RegisterComponent();
+    EnvironmentPCGComponent->SetGraph(EnvironmentPCGGraph);
+    EnvironmentPCGComponent->Generate();
 }
 
 void ARallyCourseActor::UpdateAutoTangents()

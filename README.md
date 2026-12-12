@@ -1,10 +1,10 @@
-# Rally Course Editor for Unreal Engine 5.4
+# Rally Course Editor for Unreal Engine 5.9
 
-UE5.4向けのラリーコース制作プラグインです。道路の中心線をNode、Node間区間をSegment、Segment上の道路設定点をPointとして分離しています。
+UE5.9向けのラリーコース制作プラグインです。道路の中心線をNode、Node間区間をSegment、Segment上の道路設定点をPointとして分離しています。道路周辺はUEのPCG Frameworkで生成し、World PartitionのData Layer／HLOD Layer運用に接続できます。
 
 ## 導入
 
-`RallyCourseEditor` フォルダをUE5.4プロジェクトの `Plugins/` にコピーし、Visual Studio project filesを再生成してC++ Editorターゲットをビルドしてください。`ProceduralMeshComponent` が有効であることを確認してください。レベルに `RallyCourseActor` を配置し、`URallyCourseData` のData Assetを指定して **Rebuild Course** を実行します。
+`RallyCourseEditor` フォルダをUE5.9プロジェクトの `Plugins/` にコピーし、Visual Studio project filesを再生成してC++ Editorターゲットをビルドしてください。`ProceduralMeshComponent` と `PCG` プラグインが有効であることを確認してください。レベルに `RallyCourseActor` を配置し、`URallyCourseData` のData Assetを指定して **Rebuild Course** を実行します。
 
 ## 最新修正
 
@@ -22,12 +22,20 @@ UE5.4向けのラリーコース制作プラグインです。道路の中心線
 
 最初のPointより手前では、SegmentのBaseSettings／Base LaneSettingsから最初のPointへ補間し、最後のPointより後ろは最後のPoint設定を維持します。通常の付属物は `FRallyAccessorySettings` の `ImportedProfile` に指定したStatic MeshのLOD0断面を使用し、ProfileのYを道路横方向、Zを高さ方向として、左右、道路端からの距離、高さ、スケール、生成開始／終了位置、マテリアルを反映します。`Category=Fence` かつ `PostMesh` を指定した場合は、断面押し出しではなく弧長ベースで柱を配置し、`PostSpacing` と `PostHeight` を反映します。
 
+## UE5.9 PCG／World Partition環境生成
+
+`RallyCourseActor` の `Course|OpenWorld|PCG` カテゴリで `bEnableEnvironmentGeneration` を有効にし、UE5.9で作成した `EnvironmentPCGGraph` を指定して **Rebuild Environment** または **Rebuild Course** を実行します。`EnvironmentGenerationRadius` はPCG生成範囲の基準となる非表示Boundsへ反映されます。`Clear Environment` で、このActorが生成したPCGコンポーネントを消去できます。
+
+PCGグラフ側では、Surface Sampler／Landscape入力から植生・岩・小物を生成し、道路を避けるマスクや距離条件をグラフに設定してください。UE公式のWorld Partition連携仕様に従い、生成元ActorをData LayerとHLOD Layerへ割り当て、Spawn Actor／Create Target ActorのData Layer Source TypeとHLOD Source TypeをSelfにすると、生成Actorへ同じレイヤーを継承できます。`EnvironmentDataLayerLabel` と `EnvironmentHLODLayerLabel` はプロジェクト側のレイヤー命名を記録する設定値です。Data Layerアセット自体の割り当てはUE5.9 World Settings／Data Layersウィンドウで行います。
+
+UE5.9のConcave Hull、Mesh PartitionとPCG連携改善を利用できるグラフ構成を前提にしています。World Partitionのストリーミング、Data Layer、HLODはLevel側の設定が必要です。プラグインはPCGグラフを自動生成するのではなく、ユーザーが作成したグラフを道路Actorから再生成するブリッジを提供します。
+
 ## 対象外
 
-道路周辺の地形生成と、割れ目・ひび割れの生成は今回も実装対象外です。断面形状のFBX／OBJ／glTFインポートUI、断面形状ライブラリ、3Dビューポート上のNode／Pointハンドルは次段階です。現在はUEへインポート済みのStatic Meshを断面アセットとして指定してください。
+Landscapeのheightmapそのものの自動作成・道路によるLandscape切削、PCGグラフアセットの自動作成、割れ目・ひび割れの生成は今回のプラグインコード対象外です。これらはUE5.9 Editor上でLandscape／PCGグラフを設定する後段機能です。断面形状のFBX／OBJ／glTFインポートUI、断面形状ライブラリ、3Dビューポート上のNode／Pointハンドルも次段階です。現在はUEへインポート済みのStatic Meshを断面アセットとして指定してください。
 
 Fence柱の基本配置は実装済みですが、Fenceの横桟、柱ごとの個別Collision、標識・反射ポールなどのその他の離散配置型付属物は未完成です。今後は `Sidewalk`／`RetainingWall`／`Curb`／連続レールを断面押し出し系、Fence柱・標識・反射ポールを弧長ベースのStatic Mesh配置系として拡張します。
 
-JunctionMeshは現段階ではNode周辺の境界パッチ方式です。急角度・自己交差・大きく異なる高さやバンクを持つ交差点では生成を警告付きで拒否する場合があります。道路端のトリミング、交差点専用の車線マーキング、複雑な多レベル交差は次段階です。分岐・交差点の安定化後、UE5.9向けのAPI／Build.cs／プラグイン定義へ移行し、PCG FrameworkとWorld PartitionのData Layer／HLOD連携を使った周辺植生・岩・小物などのオープンワールド生成を追加します。地形そのもののLandscape生成・編集はその段階で実装します。
+JunctionMeshは現段階ではNode周辺の境界パッチ方式です。急角度・自己交差・大きく異なる高さやバンクを持つ交差点では生成を警告付きで拒否する場合があります。道路端のトリミング、交差点専用の車線マーキング、複雑な多レベル交差は次段階です。
 
-UE本体がない環境ではUnrealHeaderToolと実コンパイルを実行できません。導入後はUE5.4のC++ EditorターゲットをビルドしてAPI差分を確認してください。
+UE本体がない環境ではUnrealHeaderToolと実コンパイルを実行できません。導入後はUE5.9のC++ Editorターゲットをビルドし、PCGプラグインを有効化したWorld Partition Levelで、PCGグラフのEditor生成・再生成・ストリーミング・HLODを確認してください。

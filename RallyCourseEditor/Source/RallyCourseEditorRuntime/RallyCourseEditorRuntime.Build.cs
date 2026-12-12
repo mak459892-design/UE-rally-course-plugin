@@ -7,7 +7,7 @@ public class RallyCourseEditorRuntime : ModuleRules
         PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
         PublicDependencyModuleNames.AddRange(new[]
         {
-            "Core", "CoreUObject", "Engine", "ProceduralMeshComponent"
+            "Core", "CoreUObject", "Engine", "ProceduralMeshComponent", "PCG"
         });
     }
 }
