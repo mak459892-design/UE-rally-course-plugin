@@ -1,0 +1,59 @@
+{
+  "description": "Minimal UE5.9 RallyCourseData test setup using color-coded OBJ assets",
+  "units": "Unreal centimeters",
+  "nodes": [
+    { "name": "Start", "location": [0, 0, 0] },
+    { "name": "End", "location": [6000, 0, 0] }
+  ],
+  "segment": {
+    "name": "TestSegment",
+    "start": "Start",
+    "end": "End",
+    "baseSettings": { "width": 800, "bankAngle": 0, "friction": 0.85 },
+    "accessories": [
+      {
+        "name": "SidewalkGreen",
+        "category": "Sidewalk",
+        "importedProfile": "SidewalkProfile_Green",
+        "side": 1,
+        "scale": [1, 1],
+        "startAlpha": 0,
+        "endAlpha": 1
+      },
+      {
+        "name": "FenceBluePostsRedRails",
+        "category": "Fence",
+        "postMesh": "FencePost_Blue",
+        "railMesh": "FenceRail_Red",
+        "side": 1,
+        "postSpacing": 300,
+        "postHeight": 300,
+        "railCount": 1,
+        "railHeight": 150,
+        "railSpacing": 100,
+        "bFenceAtSidewalkInnerEdge": true,
+        "startAlpha": 0,
+        "endAlpha": 1
+      },
+      {
+        "name": "RetainingWallGray",
+        "category": "RetainingWall",
+        "importedProfile": "RetainingWallProfile_Gray",
+        "side": 1,
+        "retainingWallEndSlopeLength": 1000,
+        "retainingWallEndSlopeAngle": 45,
+        "startAlpha": 0,
+        "endAlpha": 1
+      },
+      {
+        "name": "TunnelOrange",
+        "category": "Tunnel",
+        "importedProfile": "TunnelProfile_Orange",
+        "side": 0,
+        "startAlpha": 0.25,
+        "endAlpha": 0.75,
+        "bGenerateEndCaps": true
+      }
+    ]
+  }
+}

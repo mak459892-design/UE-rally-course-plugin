@@ -1,0 +1,6 @@
+newmtl M_Sidewalk_Green
+Kd 0.0500 0.8500 0.1500
+Ka 0.05 0.05 0.05
+Ks 0.1 0.1 0.1
+Ns 32.0
+d 1.0

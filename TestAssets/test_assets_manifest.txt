@@ -1,0 +1,9 @@
+Rally Course UE5.9 Test Assets
+================================
+FencePost_Blue.obj       青: Fence PostMesh
+FenceRail_Red.obj        赤: Fence RailMesh
+SidewalkProfile_Green.obj 緑: Sidewalk ImportedProfile
+RetainingWallProfile_Gray.obj 灰: RetainingWall ImportedProfile
+TunnelProfile_Orange.obj 橙: Tunnel ImportedProfile
+
+Import each OBJ into Unreal Engine. Enable Import Materials and Textures, or assign the matching M_*.mtl color manually.
