@@ -178,6 +178,7 @@ PointはSegment上の設定点です。Pointの設定はSegmentのCubic曲線パ
 - `PostHeight`: 柱の高さ
 - `PostMesh`: 柱のStatic Mesh
 - `PostMaterial`: 柱のマテリアル
+- `bFenceAtSidewalkInnerEdge`: 有効にすると、同じSideの歩道と重なる区間で、柵を車道端ではなく歩道の車道側端へ配置します。`RoadEdgeOffset`はその境界からの追加オフセットです。
 
 配置距離はSegmentの弧長を使用します。Fenceの横桟は実装対象外です。標識や反射ポールなどの離散配置型付属物は、今後Fence柱と同じ別系統へ拡張します。
 
@@ -185,7 +186,7 @@ PointはSegment上の設定点です。Pointの設定はSegmentのCubic曲線パ
 
 RetainingWallでは、通常配置と道路下配置を扱います。`HeightOffset`を負にすると道路面より低い位置へ配置できます。道路下配置では擁壁外側下端とLandscape面を同じ高さにします。
 
-擁壁の始端と終端には`RetainingWallEndSlopeLength`を使った斜めの接続を適用できます。擁壁の天端、外側下端、Landscape接続境界は道路側の付属物構成に応じて計算します。
+擁壁の始端と終端には`RetainingWallEndSlopeLength`を使った斜めの接続を適用できます。`RetainingWallEndSlopeAngle`を0より大きくすると、指定角度から計算した斜辺長を上限にして端部を絞ります。角度は0～89度で指定します。短いSegmentや`RetainingWallEndSlopeLength`の方が短い場合は、実際の端部長が短い方に制限されます。擁壁の天端、外側下端、Landscape接続境界は道路側の付属物構成に応じて計算します。
 
 ### トンネル
 

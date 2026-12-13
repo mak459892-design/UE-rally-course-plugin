@@ -2097,7 +2097,38 @@ void ARallyCourseActor::BuildAccessoryMesh()
                     const FRallyRoadSettings RoadSettings = EvaluateSettings(Segment, Alpha);
                     const FVector BankedRight = FQuat(Forward, FMath::DegreesToRadians(RoadSettings.BankAngle)).RotateVector(Right).GetSafeNormal();
                     const FVector SurfaceUp = FVector::CrossProduct(Forward, BankedRight).GetSafeNormal();
-                    const float EdgeOffset = static_cast<float>(SideSign) * (RoadSettings.Width * 0.5f + Accessory.RoadEdgeOffset);
+                    float FenceLateralOffset = RoadSettings.Width * 0.5f + Accessory.RoadEdgeOffset;
+                    if (Accessory.bFenceAtSidewalkInnerEdge)
+                    {
+                        for (const FRallyAccessorySettings& Sidewalk : Segment.Accessories)
+                        {
+                            if (!Sidewalk.bEnabled || Sidewalk.Category != ERallyAccessoryCategory::Sidewalk
+                                || Sidewalk.Side != Accessory.Side || !Sidewalk.ImportedProfile
+                                || Sidewalk.EndAlpha <= Accessory.StartAlpha || Sidewalk.StartAlpha >= Accessory.EndAlpha)
+                            {
+                                continue;
+                            }
+                            const FStaticMeshRenderData* SidewalkRenderData = Sidewalk.ImportedProfile->GetRenderData();
+                            if (!SidewalkRenderData || SidewalkRenderData->LODResources.Num() == 0) continue;
+                            const FStaticMeshLODResources& SidewalkLOD = SidewalkRenderData->LODResources[0];
+                            const int32 SidewalkVertexCount = SidewalkLOD.VertexBuffers.PositionVertexBuffer.GetNumVertices();
+                            if (SidewalkVertexCount == 0) continue;
+                            float SidewalkMinY = TNumericLimits<float>::Max();
+                            float SidewalkMaxY = TNumericLimits<float>::Lowest();
+                            for (int32 SidewalkVertexIndex = 0; SidewalkVertexIndex < SidewalkVertexCount; ++SidewalkVertexIndex)
+                            {
+                                const float SidewalkY = static_cast<float>(SidewalkLOD.VertexBuffers.PositionVertexBuffer.VertexPosition(SidewalkVertexIndex).Y);
+                                SidewalkMinY = FMath::Min(SidewalkMinY, SidewalkY);
+                                SidewalkMaxY = FMath::Max(SidewalkMaxY, SidewalkY);
+                            }
+                            const float SidewalkInnerY = SideSign < 0 ? SidewalkMaxY : SidewalkMinY;
+                            FenceLateralOffset = RoadSettings.Width * 0.5f + Sidewalk.RoadEdgeOffset
+                                + SidewalkInnerY * FMath::Max(0.01f, FMath::Abs(Sidewalk.Scale.X))
+                                + Accessory.RoadEdgeOffset;
+                            break;
+                        }
+                    }
+                    const float EdgeOffset = static_cast<float>(SideSign) * FenceLateralOffset;
                     const int32 VertexOffset = PostVertices.Num();
                     for (int32 VertexIndex = 0; VertexIndex < PostVertexCount; ++VertexIndex)
                     {
@@ -2148,11 +2179,15 @@ void ARallyCourseActor::BuildAccessoryMesh()
 
             float ProfileMinY = TNumericLimits<float>::Max();
             float ProfileMaxY = TNumericLimits<float>::Lowest();
+            float ProfileMinZ = TNumericLimits<float>::Max();
+            float ProfileMaxZ = TNumericLimits<float>::Lowest();
             for (int32 ProfileIndex = 0; ProfileIndex < ProfileVertexCount; ++ProfileIndex)
             {
                 const FVector3f Profile3f = LOD.VertexBuffers.PositionVertexBuffer.VertexPosition(ProfileIndex);
                 ProfileMinY = FMath::Min(ProfileMinY, static_cast<float>(Profile3f.Y));
                 ProfileMaxY = FMath::Max(ProfileMaxY, static_cast<float>(Profile3f.Y));
+                ProfileMinZ = FMath::Min(ProfileMinZ, static_cast<float>(Profile3f.Z));
+                ProfileMaxZ = FMath::Max(ProfileMaxZ, static_cast<float>(Profile3f.Z));
             }
             const bool bTunnel = Accessory.Category == ERallyAccessoryCategory::Tunnel;
             const float TunnelProfileWidth = ProfileMaxY - ProfileMinY;
@@ -2224,7 +2259,16 @@ void ARallyCourseActor::BuildAccessoryMesh()
             const int32 AccessorySamples = FMath::Max(1, FMath::CeilToInt((Accessory.EndAlpha - Accessory.StartAlpha) * Samples));
             const float RetainingWallStartDistance = EstimateSegmentDistance(Segment, Accessory.StartAlpha);
             const float RetainingWallEndDistance = EstimateSegmentDistance(Segment, Accessory.EndAlpha);
-            const float EffectiveRetainingWallSlopeLength = FMath::Min(FMath::Max(0.0f, Accessory.RetainingWallEndSlopeLength), (RetainingWallEndDistance - RetainingWallStartDistance) * 0.5f);
+            float EffectiveRetainingWallSlopeLength = FMath::Min(FMath::Max(0.0f, Accessory.RetainingWallEndSlopeLength), (RetainingWallEndDistance - RetainingWallStartDistance) * 0.5f);
+            if (Accessory.Category == ERallyAccessoryCategory::RetainingWall && Accessory.RetainingWallEndSlopeAngle > KINDA_SMALL_NUMBER)
+            {
+                const float WallVerticalExtent = FMath::Max(
+                    FMath::Abs(Accessory.HeightOffset + ProfileMinZ * EffectiveScaleY),
+                    FMath::Abs(Accessory.HeightOffset + ProfileMaxZ * EffectiveScaleY));
+                const float AngleRadians = FMath::DegreesToRadians(FMath::Clamp(Accessory.RetainingWallEndSlopeAngle, 0.0f, 89.0f));
+                const float AngleSlopeLength = WallVerticalExtent / FMath::Max(KINDA_SMALL_NUMBER, FMath::Tan(AngleRadians));
+                EffectiveRetainingWallSlopeLength = FMath::Min(EffectiveRetainingWallSlopeLength, AngleSlopeLength);
+            }
 
             auto ProfileVertexAt = [&](int32 VertexIndex, float Alpha) -> FVector
             {

@@ -198,8 +198,14 @@ struct RALLYCOURSEEDITORRUNTIME_API FRallyAccessorySettings
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Accessory|Fence", meta=(ClampMin="1.0"))
     float PostHeight = 100.0f;
 
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Accessory|Fence")
+    bool bFenceAtSidewalkInnerEdge = false;
+
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Accessory|RetainingWall", meta=(ClampMin="0.0"))
     float RetainingWallEndSlopeLength = 1000.0f;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Accessory|RetainingWall", meta=(ClampMin="0.0", ClampMax="89.0"))
+    float RetainingWallEndSlopeAngle = 0.0f;
 
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Accessory", meta=(ClampMin="-1", ClampMax="1"))
     int32 Side = 1;
