@@ -1828,25 +1828,13 @@ void ARallyCourseActor::BuildSegmentCollisionMeshes()
             if (FMath::IsNearlyEqual(Boundaries[BoundaryIndex], Boundaries[BoundaryIndex - 1])) Boundaries.RemoveAt(BoundaryIndex);
         }
 
-        TArray<float> SubdividedBoundaries;
         const int32 FrictionSubdivisions = FMath::Clamp(CollisionFrictionSubdivisions, 1, 64);
         for (int32 IntervalIndex = 0; IntervalIndex + 1 < Boundaries.Num(); ++IntervalIndex)
         {
-            const float StartBoundary = Boundaries[IntervalIndex];
-            const float EndBoundary = Boundaries[IntervalIndex + 1];
-            if (EndBoundary - StartBoundary <= KINDA_SMALL_NUMBER) continue;
-            for (int32 SubdivisionIndex = 0; SubdivisionIndex < FrictionSubdivisions; ++SubdivisionIndex)
-            {
-                SubdividedBoundaries.Add(FMath::Lerp(StartBoundary, EndBoundary, static_cast<float>(SubdivisionIndex) / FrictionSubdivisions));
-            }
-        }
-        if (Boundaries.Num() > 1) SubdividedBoundaries.Add(Boundaries.Last());
-        for (int32 IntervalIndex = 0; IntervalIndex + 1 < SubdividedBoundaries.Num(); ++IntervalIndex)
-        {
-            const float StartAlpha = SubdividedBoundaries[IntervalIndex];
-            const float EndAlpha = SubdividedBoundaries[IntervalIndex + 1];
+            const float StartAlpha = Boundaries[IntervalIndex];
+            const float EndAlpha = Boundaries[IntervalIndex + 1];
             if (EndAlpha - StartAlpha <= KINDA_SMALL_NUMBER) continue;
-            const int32 IntervalSamples = FMath::Max(1, FMath::CeilToInt(Samples * (EndAlpha - StartAlpha)));
+            const int32 IntervalSamples = FMath::Max(1, FMath::CeilToInt(Samples * (EndAlpha - StartAlpha) * FrictionSubdivisions));
             UProceduralMeshComponent* CollisionMesh = NewObject<UProceduralMeshComponent>(this);
             if (!CollisionMesh) continue;
             CollisionMesh->SetupAttachment(Root);
