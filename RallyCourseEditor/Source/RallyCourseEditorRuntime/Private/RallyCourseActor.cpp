@@ -2070,9 +2070,15 @@ void ARallyCourseActor::BuildAccessoryMesh()
                 TArray<int32> PostIndices;
                 TArray<FVector> PostNormals;
                 TArray<FVector2D> PostUV0;
+                TArray<FVector> PostBaseLocations;
+                TArray<FVector> PostRights;
+                TArray<FVector> PostUps;
                 PostVertices.Reserve(PostCount * PostVertexCount);
                 PostNormals.Reserve(PostCount * PostVertexCount);
                 PostUV0.Reserve(PostCount * PostVertexCount);
+                PostBaseLocations.Reserve(PostCount);
+                PostRights.Reserve(PostCount);
+                PostUps.Reserve(PostCount);
 
                 const int32 SideSign = Accessory.Side < 0 ? -1 : 1;
                 auto AlphaAtDistance = [this, &Segment, StartDistance, EndDistance](float TargetDistance)
@@ -2129,6 +2135,9 @@ void ARallyCourseActor::BuildAccessoryMesh()
                         }
                     }
                     const float EdgeOffset = static_cast<float>(SideSign) * FenceLateralOffset;
+                    PostBaseLocations.Add(Location + BankedRight * EdgeOffset + SurfaceUp * Accessory.HeightOffset);
+                    PostRights.Add(BankedRight);
+                    PostUps.Add(SurfaceUp);
                     const int32 VertexOffset = PostVertices.Num();
                     for (int32 VertexIndex = 0; VertexIndex < PostVertexCount; ++VertexIndex)
                     {
@@ -2148,6 +2157,87 @@ void ARallyCourseActor::BuildAccessoryMesh()
                         const uint32 RawC = PostLOD.IndexBuffer.GetIndex(Index + 2);
                         if (RawA >= static_cast<uint32>(PostVertexCount) || RawB >= static_cast<uint32>(PostVertexCount) || RawC >= static_cast<uint32>(PostVertexCount)) continue;
                         PostIndices.Append({ VertexOffset + static_cast<int32>(RawA), VertexOffset + static_cast<int32>(RawB), VertexOffset + static_cast<int32>(RawC) });
+                    }
+                }
+                if (Accessory.RailMesh && Accessory.RailCount > 0 && PostBaseLocations.Num() > 1)
+                {
+                    const int32 EffectiveRailCount = FMath::Clamp(Accessory.RailCount, 1, 8);
+                    const FStaticMeshRenderData* RailRenderData = Accessory.RailMesh->GetRenderData();
+                    if (RailRenderData && RailRenderData->LODResources.Num() > 0)
+                    {
+                        const FStaticMeshLODResources& RailLOD = RailRenderData->LODResources[0];
+                        const int32 RailVertexCount = RailLOD.VertexBuffers.PositionVertexBuffer.GetNumVertices();
+                        const int32 RailIndexCount = RailLOD.IndexBuffer.GetNumIndices();
+                        if (RailVertexCount > 0 && RailIndexCount >= 3)
+                        {
+                            float RailMinX = TNumericLimits<float>::Max();
+                            float RailMaxX = TNumericLimits<float>::Lowest();
+                            float RailMinZ = TNumericLimits<float>::Max();
+                            for (int32 RailVertexIndex = 0; RailVertexIndex < RailVertexCount; ++RailVertexIndex)
+                            {
+                                const FVector3f RailSource = RailLOD.VertexBuffers.PositionVertexBuffer.VertexPosition(RailVertexIndex);
+                                RailMinX = FMath::Min(RailMinX, static_cast<float>(RailSource.X));
+                                RailMaxX = FMath::Max(RailMaxX, static_cast<float>(RailSource.X));
+                                RailMinZ = FMath::Min(RailMinZ, static_cast<float>(RailSource.Z));
+                            }
+                            const float RailSourceLength = FMath::Max(KINDA_SMALL_NUMBER, RailMaxX - RailMinX);
+                            const float RailSourceCenterX = (RailMinX + RailMaxX) * 0.5f;
+                            const float RailVerticalSpacing = FMath::Max(0.0f, Accessory.RailSpacing);
+                            TArray<FVector> RailVertices;
+                            TArray<int32> RailIndices;
+                            TArray<FVector> RailNormals;
+                            TArray<FVector2D> RailUV0;
+                            const int32 RailSpanCount = PostBaseLocations.Num() - 1;
+                            const int32 RailSectionVertexCount = RailSpanCount * EffectiveRailCount * RailVertexCount;
+                            RailVertices.Reserve(RailSectionVertexCount);
+                            RailNormals.Reserve(RailSectionVertexCount);
+                            RailUV0.Reserve(RailSectionVertexCount);
+                            for (int32 SpanIndex = 0; SpanIndex < RailSpanCount; ++SpanIndex)
+                            {
+                                const FVector Start = PostBaseLocations[SpanIndex];
+                                const FVector End = PostBaseLocations[SpanIndex + 1];
+                                const FVector RailForward = (End - Start).GetSafeNormal();
+                                if (RailForward.IsNearlyZero()) continue;
+                                FVector RailRight = (PostRights[SpanIndex] + PostRights[SpanIndex + 1]).GetSafeNormal();
+                                if (RailRight.IsNearlyZero()) RailRight = PostRights[SpanIndex];
+                                FVector RailUp = FVector::CrossProduct(RailForward, RailRight).GetSafeNormal();
+                                if (RailUp.IsNearlyZero()) RailUp = (PostUps[SpanIndex] + PostUps[SpanIndex + 1]).GetSafeNormal();
+                                RailRight = FVector::CrossProduct(RailUp, RailForward).GetSafeNormal();
+                                const FVector Midpoint = (Start + End) * 0.5f;
+                                const float RailLength = (End - Start).Size();
+                                for (int32 RailIndex = 0; RailIndex < EffectiveRailCount; ++RailIndex)
+                                {
+                                    const float RailBaseHeight = Accessory.RailHeight + RailIndex * RailVerticalSpacing;
+                                    const int32 VertexOffset = RailVertices.Num();
+                                    for (int32 RailVertexIndex = 0; RailVertexIndex < RailVertexCount; ++RailVertexIndex)
+                                    {
+                                        const FVector3f RailSource3f = RailLOD.VertexBuffers.PositionVertexBuffer.VertexPosition(RailVertexIndex);
+                                        const FVector RailSource(RailSource3f);
+                                        const FVector WorldVertex = Midpoint
+                                            + RailForward * ((RailSource.X - RailSourceCenterX) * RailLength / RailSourceLength)
+                                            + RailRight * (RailSource.Y * EffectiveScaleX)
+                                            + RailUp * (RailBaseHeight + (RailSource.Z - RailMinZ) * EffectiveScaleY);
+                                        RailVertices.Add(RallyCoursePrivate::ToLocalPosition(AccessoryMesh, WorldVertex));
+                                        RailNormals.Add(RallyCoursePrivate::ToLocalNormal(AccessoryMesh, RailUp));
+                                        RailUV0.Add(FVector2D(RailSource.X / RailSourceLength, RailSource.Z));
+                                    }
+                                    for (int32 Index = 0; Index + 2 < RailIndexCount; Index += 3)
+                                    {
+                                        const uint32 RawA = RailLOD.IndexBuffer.GetIndex(Index);
+                                        const uint32 RawB = RailLOD.IndexBuffer.GetIndex(Index + 1);
+                                        const uint32 RawC = RailLOD.IndexBuffer.GetIndex(Index + 2);
+                                        if (RawA >= static_cast<uint32>(RailVertexCount) || RawB >= static_cast<uint32>(RailVertexCount) || RawC >= static_cast<uint32>(RailVertexCount)) continue;
+                                        RailIndices.Append({ VertexOffset + static_cast<int32>(RawA), VertexOffset + static_cast<int32>(RawB), VertexOffset + static_cast<int32>(RawC) });
+                                    }
+                                }
+                            }
+                            if (RailVertices.Num() > 0 && RailIndices.Num() > 0)
+                            {
+                                AccessoryMesh->CreateMeshSection(SectionIndex, RailVertices, RailIndices, RailNormals, RailUV0, {}, {}, false);
+                                AccessoryMesh->SetMaterial(SectionIndex, Accessory.Material);
+                                ++SectionIndex;
+                            }
+                        }
                     }
                 }
                 if (SideSign < 0)

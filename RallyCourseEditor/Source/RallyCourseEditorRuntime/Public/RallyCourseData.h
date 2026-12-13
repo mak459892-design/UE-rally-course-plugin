@@ -192,6 +192,18 @@ struct RALLYCOURSEEDITORRUNTIME_API FRallyAccessorySettings
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Accessory|Fence")
     TObjectPtr<UStaticMesh> PostMesh = nullptr;
 
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Accessory|Fence")
+    TObjectPtr<UStaticMesh> RailMesh = nullptr;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Accessory|Fence", meta=(ClampMin="0", ClampMax="8"))
+    int32 RailCount = 1;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Accessory|Fence", meta=(ClampMin="0.0"))
+    float RailHeight = 60.0f;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Accessory|Fence", meta=(ClampMin="0.0"))
+    float RailSpacing = 100.0f;
+
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Accessory|Fence", meta=(ClampMin="1.0"))
     float PostSpacing = 300.0f;
 
