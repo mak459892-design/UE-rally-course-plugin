@@ -2034,12 +2034,12 @@ void ARallyCourseActor::BuildAccessoryMesh()
         for (const FRallyAccessorySettings& Accessory : Segment.Accessories)
         {
             if (!Accessory.bEnabled || Accessory.EndAlpha <= Accessory.StartAlpha) continue;
-            if (Accessory.Side == 0)
+            if (Accessory.Side == 0 && Accessory.Category != ERallyAccessoryCategory::Tunnel)
             {
                 UE_LOG(LogTemp, Warning, TEXT("RallyCourse: accessory '%s' has invalid Side=0; generation skipped."), *Accessory.ShapeName.ToString());
                 continue;
             }
-            const float EffectiveScaleX = FMath::Max(0.01f, FMath::Abs(Accessory.Scale.X));
+            float EffectiveScaleX = FMath::Max(0.01f, FMath::Abs(Accessory.Scale.X));
             const float EffectiveScaleY = FMath::Max(0.01f, FMath::Abs(Accessory.Scale.Y));
             if (Accessory.Category == ERallyAccessoryCategory::Fence && Accessory.PostMesh)
             {
@@ -2146,6 +2146,49 @@ void ARallyCourseActor::BuildAccessoryMesh()
             const int32 ProfileVertexCount = LOD.VertexBuffers.PositionVertexBuffer.GetNumVertices();
             if (ProfileVertexCount == 0 || LOD.IndexBuffer.GetNumIndices() < 3) continue;
 
+            float ProfileMinY = TNumericLimits<float>::Max();
+            float ProfileMaxY = TNumericLimits<float>::Lowest();
+            for (int32 ProfileIndex = 0; ProfileIndex < ProfileVertexCount; ++ProfileIndex)
+            {
+                const FVector3f Profile3f = LOD.VertexBuffers.PositionVertexBuffer.VertexPosition(ProfileIndex);
+                ProfileMinY = FMath::Min(ProfileMinY, static_cast<float>(Profile3f.Y));
+                ProfileMaxY = FMath::Max(ProfileMaxY, static_cast<float>(Profile3f.Y));
+            }
+            const bool bTunnel = Accessory.Category == ERallyAccessoryCategory::Tunnel;
+            const float TunnelProfileWidth = ProfileMaxY - ProfileMinY;
+            const float TunnelProfileCenterY = (ProfileMinY + ProfileMaxY) * 0.5f;
+            if (bTunnel && TunnelProfileWidth <= KINDA_SMALL_NUMBER) continue;
+            if (bTunnel)
+            {
+                const float TunnelAlpha = (Accessory.StartAlpha + Accessory.EndAlpha) * 0.5f;
+                const float RoadHalfWidth = EvaluateSettings(Segment, TunnelAlpha).Width * 0.5f;
+                float TunnelHalfWidth = RoadHalfWidth;
+                for (const FRallyAccessorySettings& WidthAccessory : Segment.Accessories)
+                {
+                    if (!WidthAccessory.bEnabled || WidthAccessory.Category != ERallyAccessoryCategory::Sidewalk || !WidthAccessory.ImportedProfile) continue;
+                    if (WidthAccessory.EndAlpha <= Accessory.StartAlpha || WidthAccessory.StartAlpha >= Accessory.EndAlpha) continue;
+                    const FStaticMeshRenderData* WalkwayRenderData = WidthAccessory.ImportedProfile->GetRenderData();
+                    if (!WalkwayRenderData || WalkwayRenderData->LODResources.Num() == 0) continue;
+                    const FStaticMeshLODResources& WalkwayLOD = WalkwayRenderData->LODResources[0];
+                    const int32 WalkwayVertexCount = WalkwayLOD.VertexBuffers.PositionVertexBuffer.GetNumVertices();
+                    if (WalkwayVertexCount == 0) continue;
+                    float WalkwayMinY = TNumericLimits<float>::Max();
+                    float WalkwayMaxY = TNumericLimits<float>::Lowest();
+                    for (int32 WalkwayIndex = 0; WalkwayIndex < WalkwayVertexCount; ++WalkwayIndex)
+                    {
+                        const float WalkwayY = static_cast<float>(WalkwayLOD.VertexBuffers.PositionVertexBuffer.VertexPosition(WalkwayIndex).Y);
+                        WalkwayMinY = FMath::Min(WalkwayMinY, WalkwayY);
+                        WalkwayMaxY = FMath::Max(WalkwayMaxY, WalkwayY);
+                    }
+                    const float WalkwaySideSign = WidthAccessory.Side < 0 ? -1.0f : 1.0f;
+                    const float WalkwayOuterY = WalkwaySideSign < 0.0f ? -WalkwayMinY : WalkwayMaxY;
+                    TunnelHalfWidth = FMath::Max(TunnelHalfWidth,
+                        RoadHalfWidth + WidthAccessory.RoadEdgeOffset
+                        + WalkwayOuterY * FMath::Max(0.01f, FMath::Abs(WidthAccessory.Scale.X)));
+                }
+                EffectiveScaleX = FMath::Max(0.01f, (TunnelHalfWidth * 2.0f) / TunnelProfileWidth);
+            }
+
             TArray<int32> ProfileToWelded;
             TArray<int32> WeldedToProfile;
             TMap<FIntVector, int32> WeldedLookup;
@@ -2196,6 +2239,12 @@ void ARallyCourseActor::BuildAccessoryMesh()
                 const float HalfRoadWidth = RoadSettings.Width * 0.5f;
                 const float EdgeOffset = static_cast<float>(SideSign) * (HalfRoadWidth + Accessory.RoadEdgeOffset);
                 const FVector RoadEdge = Location + BankedRight * EdgeOffset;
+                if (bTunnel)
+                {
+                    return Location
+                        + BankedRight * ((Profile.Y - TunnelProfileCenterY) * EffectiveScaleX)
+                        + SurfaceUp * (Accessory.HeightOffset + Profile.Z * EffectiveScaleY);
+                }
                 float RetainingWallEndSlopeFactor = 1.0f;
                 if (Accessory.Category == ERallyAccessoryCategory::RetainingWall && EffectiveRetainingWallSlopeLength > KINDA_SMALL_NUMBER)
                 {

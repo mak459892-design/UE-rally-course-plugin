@@ -54,7 +54,8 @@ enum class ERallyAccessoryCategory : uint8
     GuardRail,
     Curb,
     Drainage,
-    Custom
+    Custom,
+    Tunnel
 };
 
 USTRUCT(BlueprintType)

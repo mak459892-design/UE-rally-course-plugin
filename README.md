@@ -187,6 +187,22 @@ RetainingWallでは、通常配置と道路下配置を扱います。`HeightOff
 
 擁壁の始端と終端には`RetainingWallEndSlopeLength`を使った斜めの接続を適用できます。擁壁の天端、外側下端、Landscape接続境界は道路側の付属物構成に応じて計算します。
 
+### トンネル
+
+トンネルは、アップロードした断面Static MeshをSegmentの弧長方向へ押し出して生成します。
+
+1. **Import Section Shape Files**からトンネル断面のFBX、OBJ、glTF、glBを取り込みます。
+2. 取り込まれたStatic Meshを`SectionShapeLibrary`から確認します。
+3. Segmentの`Accessories`へ付属物を追加します。
+4. `Category=Tunnel`を選択します。
+5. `ImportedProfile`へトンネル断面を指定します。
+6. `StartAlpha`と`EndAlpha`でトンネル区間を指定します。
+7. `Scale.Y`で高さ方向、`HeightOffset`で道路面からの高さを調整します。
+
+Tunnelの`Side`は使用せず、道路中心を基準に断面を配置します。断面のY方向幅を基準に、歩道がある場合は道路幅と歩道断面の外端を含む幅へ横方向を自動スケールします。歩道がない場合は道路幅へ合わせます。左右の歩道を同じSegmentへ登録すると、より外側にある歩道外端までをトンネル幅へ反映します。
+
+トンネル断面はY方向が横幅、Z方向が高さです。断面の中心をY=0へ移動してからインポートする必要はありません。プラグインが断面Y範囲の中心を道路中心へ合わせます。トンネル入口と出口は`bGenerateEndCaps`で閉じられます。
+
 ## 分岐・交差点と道路端トリミング
 
 3本以上のSegmentが同じNodeへ接続すると、そのNodeを交差点として扱います。交差点では、各道路の端をNode中心まで伸ばさず、`JunctionRoadTrimDistance`の距離だけSegment内部へ移動します。
