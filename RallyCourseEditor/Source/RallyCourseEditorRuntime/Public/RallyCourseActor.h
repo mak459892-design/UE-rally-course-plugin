@@ -185,10 +185,9 @@ public:
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Course|OpenWorld|Landscape")
     int32 LandscapeCutBaselineMaxY = -1;
 
-    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Course|OpenWorld|Landscape")
+    // Internal height samples. uint16 arrays are intentionally not reflected because UHT does not expose them to Blueprint.
     TArray<uint16> LandscapeCutBaselineHeightData;
 
-    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Course|OpenWorld|Landscape")
     TArray<uint16> LandscapeCutAppliedHeightData;
 
     UFUNCTION(CallInEditor, BlueprintCallable, Category="Course|Generation")
