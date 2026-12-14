@@ -7,8 +7,10 @@ public class RallyCourseEditorRuntime : ModuleRules
         PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
         PublicDependencyModuleNames.AddRange(new[]
         {
-            "Core", "CoreUObject", "Engine", "ProceduralMeshComponent", "PCG", "Landscape"
+            "Core", "CoreUObject", "Engine", "PhysicsCore", "ProceduralMeshComponent", "PCG", "Landscape"
         });
+        // FHeightmapAccessor's Landscape write path references foliage integration symbols.
+        PrivateDependencyModuleNames.Add("Foliage");
         if (Target.bBuildEditor)
         {
             PrivateDependencyModuleNames.Add("UnrealEd");
