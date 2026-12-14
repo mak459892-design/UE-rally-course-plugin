@@ -1,5 +1,6 @@
 #include "RallyCourseEditorEditor.h"
 #include "LevelEditor.h"
+#include "Engine/Selection.h"
 #include "ToolMenus.h"
 #include "Editor.h"
 #include "EngineUtils.h"
@@ -71,8 +72,9 @@ void FRallyCourseEditorEditorModule::ShutdownModule()
 
 void FRallyCourseEditorEditorModule::RegisterMenus()
 {
-    if (!UToolMenus::IsToolMenusEnabled()) return;
-    UToolMenu* Menu = UToolMenus::Get()->ExtendMenu("LevelEditor.MainMenu.Window");
+    UToolMenus* ToolMenus = UToolMenus::Get();
+    if (!ToolMenus) return;
+    UToolMenu* Menu = ToolMenus->ExtendMenu("LevelEditor.MainMenu.Window");
     FToolMenuSection& Section = Menu->AddSection("RallyCourse", FText::FromString(TEXT("Rally Course")));
     Section.AddMenuEntry(
         "OpenRallyCourseEditor",
@@ -87,7 +89,7 @@ void FRallyCourseEditorEditorModule::RegisterMenus()
 
 void FRallyCourseEditorEditorModule::UnregisterMenus()
 {
-    if (UToolMenus::IsToolMenusEnabled()) UToolMenus::UnregisterOwner(this);
+    if (UToolMenus* ToolMenus = UToolMenus::Get()) ToolMenus->UnregisterOwner(this);
 }
 
 IMPLEMENT_MODULE(FRallyCourseEditorEditorModule, RallyCourseEditorEditor)

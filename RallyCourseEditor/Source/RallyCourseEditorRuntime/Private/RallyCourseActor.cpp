@@ -1,6 +1,6 @@
 #include "RallyCourseActor.h"
 #include "Engine/StaticMesh.h"
-#include "PhysicsEngine/PhysicalMaterial.h"
+#include "PhysicalMaterials/PhysicalMaterial.h"
 #include "StaticMeshResources.h"
 #include "PCGComponent.h"
 #include "PCGGraph.h"

@@ -33,14 +33,14 @@ public:
             PDI->SetHitProxy(new HRallyCourseHandleProxy(HandleComponent, NodeIndex, FGuid()));
             PDI->DrawPoint(Node.Location, FLinearColor::Yellow, 14.0f, SDPG_Foreground);
             PDI->SetHitProxy(nullptr);
-            PDI->DrawLine(Node.Location, Node.Location + Node.LeaveTangent, FLinearColor::Orange, SDPG_Foreground, 2.0f);
+            PDI->DrawLine(Node.Location, Node.Location + Node.LeaveTangent, FLinearColor(1.0f, 0.5f, 0.0f, 1.0f), SDPG_Foreground, 2.0f);
         }
         for (const FRallyCoursePoint& Point : Actor->CourseData->Points)
         {
             FVector Location, Forward, Right;
             if (!Actor->GetEditorSegmentFrame(Point.SegmentId, Point.Alpha, Location, Forward, Right)) continue;
             PDI->SetHitProxy(new HRallyCourseHandleProxy(HandleComponent, INDEX_NONE, Point.Id));
-            PDI->DrawPoint(Location, FLinearColor::Cyan, 10.0f, SDPG_Foreground);
+            PDI->DrawPoint(Location, FLinearColor(0.0f, 1.0f, 1.0f, 1.0f), 10.0f, SDPG_Foreground);
             PDI->SetHitProxy(nullptr);
         }
     }
@@ -150,7 +150,6 @@ void UnregisterRallyCourseHandleVisualizer()
     if (GUnrealEd && GRallyCourseHandleVisualizer.IsValid())
     {
         GUnrealEd->UnregisterComponentVisualizer(URallyCourseHandleComponent::StaticClass()->GetFName());
-        GRallyCourseHandleVisualizer->OnUnregister();
         GRallyCourseHandleVisualizer.Reset();
     }
 #endif
