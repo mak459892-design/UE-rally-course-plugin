@@ -157,12 +157,12 @@ void URallyCourseData::EnsureValidIds()
     }
 
     TArray<FGuid> NormalizedTraversalOrder;
-    TSet<FGuid> TraversalIds;
+    TSet<FGuid> NormalizedTraversalIds;
     for (const FGuid& SegmentId : TraversalSegmentOrder)
     {
-        if (SegmentIds.Contains(SegmentId) && !TraversalIds.Contains(SegmentId))
+        if (SegmentIds.Contains(SegmentId) && !NormalizedTraversalIds.Contains(SegmentId))
         {
-            TraversalIds.Add(SegmentId);
+            NormalizedTraversalIds.Add(SegmentId);
             NormalizedTraversalOrder.Add(SegmentId);
         }
     }
