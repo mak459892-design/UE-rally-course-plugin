@@ -54,6 +54,11 @@ public:
         Transaction.Reset();
         SelectedActor = Actor;
         SelectedNodeIndex = Proxy->NodeIndex;
+        SelectedNodeId.Invalidate();
+        if (SelectedNodeIndex != INDEX_NONE && Actor->CourseData->Nodes.IsValidIndex(SelectedNodeIndex))
+        {
+            SelectedNodeId = Actor->CourseData->Nodes[SelectedNodeIndex].Id;
+        }
         SelectedPointId = Proxy->PointId;
         return true;
     }
@@ -61,9 +66,12 @@ public:
     virtual bool GetWidgetLocation(const FEditorViewportClient*, FVector& OutLocation) const override
     {
         if (!SelectedActor.IsValid() || !SelectedActor->CourseData) return false;
-        if (SelectedNodeIndex != INDEX_NONE && SelectedActor->CourseData->Nodes.IsValidIndex(SelectedNodeIndex))
+        const int32 CurrentNodeIndex = SelectedNodeId.IsValid()
+            ? SelectedActor->CourseData->Nodes.IndexOfByPredicate([this](const FRallyCourseNode& Node) { return Node.Id == SelectedNodeId; })
+            : SelectedNodeIndex;
+        if (CurrentNodeIndex != INDEX_NONE && SelectedActor->CourseData->Nodes.IsValidIndex(CurrentNodeIndex))
         {
-            OutLocation = SelectedActor->CourseData->Nodes[SelectedNodeIndex].Location;
+            OutLocation = SelectedActor->CourseData->Nodes[CurrentNodeIndex].Location;
             return true;
         }
         const FRallyCoursePoint* Point = SelectedActor->CourseData->FindPoint(SelectedPointId);
@@ -80,9 +88,14 @@ public:
             SelectedActor->Modify();
             SelectedActor->CourseData->Modify();
         }
-        if (SelectedNodeIndex != INDEX_NONE && SelectedActor->CourseData->Nodes.IsValidIndex(SelectedNodeIndex))
+        const int32 CurrentNodeIndex = SelectedNodeId.IsValid()
+            ? SelectedActor->CourseData->Nodes.IndexOfByPredicate([this](const FRallyCourseNode& Node) { return Node.Id == SelectedNodeId; })
+            : SelectedNodeIndex;
+        if (CurrentNodeIndex != INDEX_NONE && SelectedActor->CourseData->Nodes.IsValidIndex(CurrentNodeIndex))
         {
-            SelectedActor->CourseData->Nodes[SelectedNodeIndex].Location += DeltaTranslate;
+            FRallyCourseNode& Node = SelectedActor->CourseData->Nodes[CurrentNodeIndex];
+            Node.Location += DeltaTranslate;
+            SelectedNodeIndex = CurrentNodeIndex;
         }
         else
         {
@@ -120,12 +133,14 @@ public:
         Transaction.Reset();
         SelectedActor.Reset();
         SelectedNodeIndex = INDEX_NONE;
+        SelectedNodeId.Invalidate();
         SelectedPointId.Invalidate();
     }
 
 private:
     TWeakObjectPtr<ARallyCourseActor> SelectedActor;
     int32 SelectedNodeIndex = INDEX_NONE;
+    FGuid SelectedNodeId;
     FGuid SelectedPointId;
     TUniquePtr<FScopedTransaction> Transaction;
 };
