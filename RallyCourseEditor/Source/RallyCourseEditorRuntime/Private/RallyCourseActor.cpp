@@ -1468,7 +1468,11 @@ void ARallyCourseActor::BuildRoadMesh()
         }
         DistanceBeforeSegment += SegmentLength;
     }
-    if (Vertices.Num() > 0) RoadMesh->CreateMeshSection(0, Vertices, Indices, Normals, UV0, {}, {}, false);
+    if (Vertices.Num() > 0)
+    {
+        RoadMesh->CreateMeshSection(0, Vertices, Indices, Normals, UV0, {}, {}, false);
+        RoadMesh->SetMaterial(0, RoadMaterial);
+    }
 }
 
 void ARallyCourseActor::BuildJunctionMesh()

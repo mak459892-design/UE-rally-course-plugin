@@ -50,6 +50,9 @@ public:
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Course|Generated")
     TObjectPtr<UProceduralMeshComponent> RoadMesh;
 
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Course|Appearance")
+    TObjectPtr<UMaterialInterface> RoadMaterial;
+
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Course|Generated")
     TObjectPtr<UProceduralMeshComponent> LaneMesh;
 
