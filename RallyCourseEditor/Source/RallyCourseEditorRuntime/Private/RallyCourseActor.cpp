@@ -2023,7 +2023,8 @@ void ARallyCourseActor::BuildLaneMesh()
                     bHasAnySample = true;
                     if (bPatternActive && bPreviousActive && PreviousVertex != INDEX_NONE)
                     {
-                        Indices.Append({ PreviousVertex, CurrentVertex, PreviousVertex + 1, PreviousVertex + 1, CurrentVertex, CurrentVertex + 1 });
+                        // Keep lane-marking triangles facing the same upward direction as the road.
+                        Indices.Append({ PreviousVertex, PreviousVertex + 1, CurrentVertex, CurrentVertex, PreviousVertex + 1, CurrentVertex + 1 });
                     }
                     PreviousVertex = CurrentVertex;
                     bPreviousActive = bPatternActive;
