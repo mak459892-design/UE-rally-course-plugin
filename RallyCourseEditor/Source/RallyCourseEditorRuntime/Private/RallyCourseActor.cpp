@@ -1060,6 +1060,7 @@ FRallyRoadSettings ARallyCourseActor::EvaluateSettings(const FRallyCourseSegment
         const FRallyInterpolationSettings BankInterp = RallyCoursePrivate::BlendInterpolationSettings(From.BankInterpolation, To.BankInterpolation, T);
         const FRallyInterpolationSettings CrownInterp = RallyCoursePrivate::BlendInterpolationSettings(From.CrownInterpolation, To.CrownInterpolation, T);
         Result.Width = RallyCoursePrivate::InterpolateValue(From.Width, To.Width, T, WidthInterp);
+        Result.Thickness = RallyCoursePrivate::InterpolateValue(From.Thickness, To.Thickness, T, WidthInterp);
         Result.Friction = RallyCoursePrivate::InterpolateValue(From.Friction, To.Friction, T, FrictionInterp);
         Result.Roughness = RallyCoursePrivate::InterpolateValue(From.Roughness, To.Roughness, T, RoughnessInterp);
         Result.BankAngle = RallyCoursePrivate::InterpolateValue(From.BankAngle, To.BankAngle, T, BankInterp);
@@ -1082,6 +1083,7 @@ FRallyRoadSettings ARallyCourseActor::EvaluateSettings(const FRallyCourseSegment
     const FRallyInterpolationSettings BankInterp = RallyCoursePrivate::BlendInterpolationSettings(Before->Settings.BankInterpolation, After->Settings.BankInterpolation, T);
     const FRallyInterpolationSettings CrownInterp = RallyCoursePrivate::BlendInterpolationSettings(Before->Settings.CrownInterpolation, After->Settings.CrownInterpolation, T);
     Result.Width = RallyCoursePrivate::InterpolateValue(Before->Settings.Width, After->Settings.Width, T, WidthInterp);
+    Result.Thickness = RallyCoursePrivate::InterpolateValue(Before->Settings.Thickness, After->Settings.Thickness, T, WidthInterp);
     Result.Friction = RallyCoursePrivate::InterpolateValue(Before->Settings.Friction, After->Settings.Friction, T, FrictionInterp);
     Result.Roughness = RallyCoursePrivate::InterpolateValue(Before->Settings.Roughness, After->Settings.Roughness, T, RoughnessInterp);
     Result.BankAngle = RallyCoursePrivate::InterpolateValue(Before->Settings.BankAngle, After->Settings.BankAngle, T, BankInterp);
@@ -1386,6 +1388,7 @@ void ARallyCourseActor::BuildRoadMesh()
 
     constexpr int32 CrossSectionSamples = 8;
     const int32 Samples = FMath::Max(1, SamplesPerSegment);
+    const int32 RowStride = (CrossSectionSamples + 1) * 2;
     TArray<FVector> Vertices;
     TArray<int32> Indices;
     TArray<FVector> Normals;
@@ -1431,13 +1434,15 @@ void ARallyCourseActor::BuildRoadMesh()
             DistanceBeforeSegment += SegmentLength;
             continue;
         }
+
         for (int32 i = 0; i <= Samples; ++i)
         {
             const float A = FMath::Lerp(TrimStartAlpha, 1.0f - TrimEndAlpha, static_cast<float>(i) / Samples);
             FVector Location, Forward, Right;
             if (!GetSegmentFrame(Segment, A, Location, Forward, Right)) continue;
             const FRallyRoadSettings Settings = EvaluateSettings(Segment, A);
-            const float HalfWidth = Settings.Width * 0.5f;
+            const float HalfWidth = FMath::Max(0.0f, Settings.Width * 0.5f);
+            const float Thickness = FMath::Max(0.0f, Settings.Thickness);
             const float BankRadians = FMath::DegreesToRadians(Settings.BankAngle);
             const FVector BankedRight = FQuat(Forward, BankRadians).RotateVector(Right).GetSafeNormal();
             const FVector SurfaceUp = FVector::CrossProduct(Forward, BankedRight).GetSafeNormal();
@@ -1449,25 +1454,58 @@ void ARallyCourseActor::BuildRoadMesh()
                 const float Crown = RallyCoursePrivate::CrownOffset(Settings.Crown, LateralNormalized, LateralDistance);
                 const float NoiseInput = (DistanceBeforeSegment + EstimateSegmentDistance(Segment, A)) * 0.02f + LateralNormalized * 3.0f;
                 const float Roughness = FMath::PerlinNoise1D(NoiseInput) * Settings.Roughness * 10.0f;
-                const FVector WorldVertex = Location + BankedRight * LateralDistance + SurfaceUp * (Crown + Roughness);
-                Vertices.Add(RallyCoursePrivate::ToLocalPosition(RoadMesh, WorldVertex));
+                const FVector TopWorldVertex = Location + BankedRight * LateralDistance + SurfaceUp * (Crown + Roughness);
+                const FVector BottomWorldVertex = TopWorldVertex - SurfaceUp * Thickness;
+                Vertices.Add(RallyCoursePrivate::ToLocalPosition(RoadMesh, TopWorldVertex));
                 Normals.Add(RallyCoursePrivate::ToLocalNormal(RoadMesh, SurfaceUp));
+                UV0.Add(FVector2D(A, static_cast<float>(CrossIndex) / CrossSectionSamples));
+                Vertices.Add(RallyCoursePrivate::ToLocalPosition(RoadMesh, BottomWorldVertex));
+                Normals.Add(RallyCoursePrivate::ToLocalNormal(RoadMesh, -SurfaceUp));
                 UV0.Add(FVector2D(A, static_cast<float>(CrossIndex) / CrossSectionSamples));
             }
 
             if (i > 0)
             {
-                const int32 PreviousRow = StartVertex + (i - 1) * (CrossSectionSamples + 1);
-                const int32 CurrentRow = StartVertex + i * (CrossSectionSamples + 1);
+                const int32 PreviousRow = StartVertex + (i - 1) * RowStride;
+                const int32 CurrentRow = StartVertex + i * RowStride;
                 for (int32 CrossIndex = 0; CrossIndex < CrossSectionSamples; ++CrossIndex)
                 {
-                    const int32 V0 = PreviousRow + CrossIndex;
-                    const int32 V1 = PreviousRow + CrossIndex + 1;
-                    const int32 V2 = CurrentRow + CrossIndex;
-                    const int32 V3 = CurrentRow + CrossIndex + 1;
-                    // The road surface faces upward. Keep the winding consistent with SurfaceUp
-                    // so the top side is not removed by back-face culling.
-                    Indices.Append({ V0, V1, V2, V1, V3, V2 });
+                    const int32 PT0 = PreviousRow + CrossIndex * 2;
+                    const int32 PT1 = PreviousRow + (CrossIndex + 1) * 2;
+                    const int32 CT0 = CurrentRow + CrossIndex * 2;
+                    const int32 CT1 = CurrentRow + (CrossIndex + 1) * 2;
+                    const int32 PB0 = PT0 + 1;
+                    const int32 PB1 = PT1 + 1;
+                    const int32 CB0 = CT0 + 1;
+                    const int32 CB1 = CT1 + 1;
+                    // Top surface, bottom surface, and both longitudinal side walls.
+                    Indices.Append({ PT0, PT1, CT0, PT1, CT1, CT0 });
+                    Indices.Append({ PB0, CB0, PB1, PB1, CB0, CB1 });
+                    if (CrossIndex == 0) Indices.Append({ PT0, CT0, PB0, PB0, CT0, CB0 });
+                    if (CrossIndex == CrossSectionSamples - 1) Indices.Append({ PT1, PB1, CT1, CT1, PB1, CB1 });
+                }
+            }
+            if (i == 0)
+            {
+                for (int32 CrossIndex = 0; CrossIndex < CrossSectionSamples; ++CrossIndex)
+                {
+                    const int32 T0 = StartVertex + CrossIndex * 2;
+                    const int32 T1 = T0 + 2;
+                    const int32 B0 = T0 + 1;
+                    const int32 B1 = T1 + 1;
+                    Indices.Append({ T0, B0, T1, T1, B0, B1 });
+                }
+            }
+            if (i == Samples)
+            {
+                const int32 EndRow = StartVertex + i * RowStride;
+                for (int32 CrossIndex = 0; CrossIndex < CrossSectionSamples; ++CrossIndex)
+                {
+                    const int32 T0 = EndRow + CrossIndex * 2;
+                    const int32 T1 = T0 + 2;
+                    const int32 B0 = T0 + 1;
+                    const int32 B1 = T1 + 1;
+                    Indices.Append({ T0, T1, B0, T1, B1, B0 });
                 }
             }
         }

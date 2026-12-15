@@ -108,6 +108,9 @@ struct RALLYCOURSEEDITORRUNTIME_API FRallyRoadSettings
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="道路", meta=(DisplayName="幅", ToolTip="道路、車線、または断面形状の幅です。", ClampMin="0.1"))
     float Width = 800.0f;
 
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="道路", meta=(DisplayName="厚さ", ToolTip="道路メッシュの下方向の厚さです。単位はcmです。", ClampMin="0.0"))
+    float Thickness = 20.0f;
+
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="道路", meta=(DisplayName="摩擦係数", ToolTip="路面の摩擦係数です。", ClampMin="0.0"))
     float Friction = 0.85f;
 
