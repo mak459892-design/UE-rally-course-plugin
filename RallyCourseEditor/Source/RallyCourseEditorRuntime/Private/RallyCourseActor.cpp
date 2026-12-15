@@ -1,5 +1,6 @@
 #include "RallyCourseActor.h"
 #include "Engine/StaticMesh.h"
+#include "Materials/Material.h"
 #include "PhysicalMaterials/PhysicalMaterial.h"
 #include "StaticMeshResources.h"
 #include "PCGComponent.h"
@@ -113,6 +114,8 @@ ARallyCourseActor::ARallyCourseActor()
     CenterlineSpline->SetupAttachment(Root);
     RoadMesh = CreateDefaultSubobject<UProceduralMeshComponent>(TEXT("RoadMesh"));
     RoadMesh->SetupAttachment(Root);
+    RoadMesh->SetVisibility(true);
+    RoadMaterial = UMaterial::GetDefaultMaterial(MD_Surface);
     LaneMesh = CreateDefaultSubobject<UProceduralMeshComponent>(TEXT("LaneMesh"));
     LaneMesh->SetupAttachment(Root);
     AccessoryMesh = CreateDefaultSubobject<UProceduralMeshComponent>(TEXT("AccessoryMesh"));
