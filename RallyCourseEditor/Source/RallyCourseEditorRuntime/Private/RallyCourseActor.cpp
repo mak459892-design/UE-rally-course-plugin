@@ -1465,7 +1465,9 @@ void ARallyCourseActor::BuildRoadMesh()
                     const int32 V1 = PreviousRow + CrossIndex + 1;
                     const int32 V2 = CurrentRow + CrossIndex;
                     const int32 V3 = CurrentRow + CrossIndex + 1;
-                    Indices.Append({ V0, V2, V1, V1, V2, V3 });
+                    // The road surface faces upward. Keep the winding consistent with SurfaceUp
+                    // so the top side is not removed by back-face culling.
+                    Indices.Append({ V0, V1, V2, V1, V3, V2 });
                 }
             }
         }
