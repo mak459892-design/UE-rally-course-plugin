@@ -41,7 +41,7 @@ static TSharedRef<SDockTab> SpawnRallyCourseTab(const FSpawnTabArgs&)
             [
                 SNew(SVerticalBox)
                 + SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 12)
-                [ SNew(STextBlock).Text(FText::FromString(TEXT("Rally Course Editor (UE 5.9)")))]
+                [ SNew(STextBlock).Text(FText::FromString(TEXT("ラリーコースエディタ（UE 5.9）")))]
                 + SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 8)
                 [ SNew(STextBlock).Text(FText::FromString(TEXT("Node: 道路中心線と高低差を決定 / Point: Segment上の設定のみを編集")))]
                 + SVerticalBox::Slot().AutoHeight()
@@ -58,7 +58,7 @@ void FRallyCourseEditorEditorModule::StartupModule()
     FGlobalTabmanager::Get()->RegisterNomadTabSpawner(
         RallyCourseEditorTabName,
         FOnSpawnTab::CreateStatic(&SpawnRallyCourseTab))
-        .SetDisplayName(FText::FromString(TEXT("Rally Course Editor")))
+        .SetDisplayName(FText::FromString(TEXT("ラリーコースエディタ")))
         .SetMenuType(ETabSpawnerMenuType::Hidden);
     UToolMenus::RegisterStartupCallback(FSimpleMulticastDelegate::FDelegate::CreateRaw(this, &FRallyCourseEditorEditorModule::RegisterMenus));
 }
@@ -75,11 +75,11 @@ void FRallyCourseEditorEditorModule::RegisterMenus()
     UToolMenus* ToolMenus = UToolMenus::Get();
     if (!ToolMenus) return;
     UToolMenu* Menu = ToolMenus->ExtendMenu("LevelEditor.MainMenu.Window");
-    FToolMenuSection& Section = Menu->AddSection("RallyCourse", FText::FromString(TEXT("Rally Course")));
+    FToolMenuSection& Section = Menu->AddSection("RallyCourse", FText::FromString(TEXT("ラリーコース")));
     Section.AddMenuEntry(
         "OpenRallyCourseEditor",
-        FText::FromString(TEXT("Rally Course Editor")),
-        FText::FromString(TEXT("Open the rally course editing panel")),
+        FText::FromString(TEXT("ラリーコースエディタ")),
+        FText::FromString(TEXT("ラリーコース編集パネルを開きます")),
         FSlateIcon(),
         FUIAction(FExecuteAction::CreateLambda([]()
         {

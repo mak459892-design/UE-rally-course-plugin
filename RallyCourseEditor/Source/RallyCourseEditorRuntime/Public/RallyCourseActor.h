@@ -23,17 +23,17 @@ struct RALLYCOURSEEDITORRUNTIME_API FRallyGeologyLayer
 {
     GENERATED_BODY()
 
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Geology")
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="地質", meta=(DisplayName="レイヤー名", ToolTip="地質レイヤーの名前です。"))
     FName LayerName = TEXT("Fill");
 
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Geology", meta=(ClampMin="1.0"))
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="地質", meta=(DisplayName="厚さ", ToolTip="地質レイヤーの厚さです。", ClampMin="1.0"))
     float Thickness = 100.0f;
 
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Geology")
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="地質")
     TObjectPtr<UMaterialInterface> Material = nullptr;
 };
 
-UCLASS(BlueprintType)
+UCLASS(BlueprintType, meta=(DisplayName="ラリーコースActor"))
 class RALLYCOURSEEDITORRUNTIME_API ARallyCourseActor : public AActor
 {
     GENERATED_BODY()
@@ -41,136 +41,136 @@ class RALLYCOURSEEDITORRUNTIME_API ARallyCourseActor : public AActor
 public:
     ARallyCourseActor();
 
-    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Course")
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="コース")
     TObjectPtr<USceneComponent> Root;
 
-    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Course")
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="コース")
     TObjectPtr<USplineComponent> CenterlineSpline;
 
-    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Course|Generated")
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="コース|生成結果")
     TObjectPtr<UProceduralMeshComponent> RoadMesh;
 
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Course|Appearance")
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="コース|外観", meta=(DisplayName="道路マテリアル", ToolTip="生成される道路本体に適用する表示マテリアルです。"))
     TObjectPtr<UMaterialInterface> RoadMaterial;
 
-    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Course|Generated")
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="コース|生成結果")
     TObjectPtr<UProceduralMeshComponent> LaneMesh;
 
-    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Course|Generated")
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="コース|生成結果")
     TObjectPtr<UProceduralMeshComponent> AccessoryMesh;
 
-    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Course|Generated")
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="コース|生成結果")
     TObjectPtr<UProceduralMeshComponent> JunctionMesh;
 
-    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Course|Editing")
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="コース|編集")
     TObjectPtr<URallyCourseHandleComponent> EditorHandleComponent;
 
-    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Course|OpenWorld")
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="コース|オープンワールド")
     TObjectPtr<UBoxComponent> EnvironmentGenerationBounds;
 
-    UPROPERTY(Transient, VisibleAnywhere, BlueprintReadOnly, Category="Course|OpenWorld")
+    UPROPERTY(Transient, VisibleAnywhere, BlueprintReadOnly, Category="コース|オープンワールド")
     TObjectPtr<UPCGComponent> EnvironmentPCGComponent;
 
-    UPROPERTY(Transient, VisibleAnywhere, BlueprintReadOnly, Category="Course|Physics")
+    UPROPERTY(Transient, VisibleAnywhere, BlueprintReadOnly, Category="コース|物理")
     TObjectPtr<UPhysicalMaterial> GeneratedPhysicalMaterial;
 
-    UPROPERTY(Transient, VisibleAnywhere, BlueprintReadOnly, Category="Course|Physics")
+    UPROPERTY(Transient, VisibleAnywhere, BlueprintReadOnly, Category="コース|物理")
     TArray<TObjectPtr<UProceduralMeshComponent>> SegmentCollisionMeshes;
 
-    UPROPERTY(Transient, VisibleAnywhere, BlueprintReadOnly, Category="Course|Physics")
+    UPROPERTY(Transient, VisibleAnywhere, BlueprintReadOnly, Category="コース|物理")
     TArray<TObjectPtr<UProceduralMeshComponent>> JunctionCollisionMeshes;
 
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Course")
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="コース", meta=(DisplayName="コースData Asset", ToolTip="Node、Segment、Pointを格納したRallyCourseDataです。"))
     TObjectPtr<URallyCourseData> CourseData;
 
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Course|Generation")
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="コース|生成", meta=(DisplayName="Segmentサンプル数", ToolTip="道路曲線を生成するサンプル数です。値を増やすと滑らかになります。"))
     int32 SamplesPerSegment = 16;
 
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Course|Physics", meta=(ClampMin="1", ClampMax="64"))
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="コース|物理", meta=(DisplayName="摩擦Collision細分化", ToolTip="摩擦変化を表現するCollisionメッシュの細かさです。通常は32です。", ClampMin="1", ClampMax="64"))
     int32 CollisionFrictionSubdivisions = 32;
 
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Course|Editing")
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="コース|編集", meta=(DisplayName="編集ハンドルを表示", ToolTip="ビューポートにNode・Pointハンドルを表示します。"))
     bool bShowEditorHandles = true;
 
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Course|Junctions")
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="コース|交差点", meta=(DisplayName="交差点で道路端をトリミング", ToolTip="交差点付近の道路端を短くしてJunctionMeshで接続します。"))
     bool bTrimRoadEdgesAtJunctions = true;
 
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Course|Junctions", meta=(ClampMin="0.0"))
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="コース|交差点", meta=(DisplayName="交差点トリミング距離", ToolTip="交差点Nodeから道路端を内側へ移動する距離です。", ClampMin="0.0"))
     float JunctionRoadTrimDistance = 150.0f;
 
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Course|Accessories|Profile Library")
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Course|Accessories|Profile Library", meta=(DisplayName="断面形状ライブラリ", ToolTip="インポートした断面Static Meshの一覧です。"))
     TArray<TObjectPtr<UStaticMesh>> SectionShapeLibrary;
 
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Course|Accessories|Profile Library")
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Course|Accessories|Profile Library", meta=(DisplayName="断面形状インポート先", ToolTip="断面形状を保存するContent Browserのパスです。"))
     FString SectionShapeImportPath = TEXT("/Game/RallyCourse/Profiles");
 
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Course|OpenWorld|PCG")
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Course|OpenWorld|PCG", meta=(DisplayName="周辺環境生成を有効化", ToolTip="PCGによる周辺環境生成を有効にします。"))
     bool bEnableEnvironmentGeneration = false;
 
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Course|OpenWorld|PCG")
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Course|OpenWorld|PCG", meta=(DisplayName="環境PCG Graph", ToolTip="周辺環境生成に使用するPCG Graphです。"))
     TObjectPtr<UPCGGraph> EnvironmentPCGGraph;
 
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Course|OpenWorld|PCG")
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Course|OpenWorld|PCG", meta=(DisplayName="PCG Graph作成先", ToolTip="自動作成するPCG Graphのアセットパスです。"))
     FString EnvironmentPCGGraphAssetPath = TEXT("/Game/RallyCourse/PCG/PCG_RallyEnvironment");
 
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Course|OpenWorld|PCG", meta=(ClampMin="100.0"))
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Course|OpenWorld|PCG", meta=(DisplayName="環境生成半径", ToolTip="コース周辺へ環境を生成する範囲です。", ClampMin="100.0"))
     float EnvironmentGenerationRadius = 50000.0f;
 
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Course|OpenWorld|PCG")
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Course|OpenWorld|PCG", meta=(DisplayName="環境Data Layer名", ToolTip="環境用Data Layerの識別名です。"))
     FName EnvironmentDataLayerLabel = TEXT("RallyEnvironment");
 
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Course|OpenWorld|PCG")
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Course|OpenWorld|PCG", meta=(DisplayName="環境HLOD Layer名", ToolTip="環境用HLOD Layerの識別名です。"))
     FName EnvironmentHLODLayerLabel = TEXT("RallyEnvironmentHLOD");
 
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Course|OpenWorld|Landscape")
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Course|OpenWorld|Landscape", meta=(DisplayName="対象Landscape", ToolTip="道路切削・盛土を適用するLandscapeです。"))
     TObjectPtr<ALandscape> TargetLandscape;
 
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Course|OpenWorld|Landscape|Edit Layers")
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Course|OpenWorld|Landscape|Edit Layers", meta=(DisplayName="Landscape Edit Layerを使用", ToolTip="Landscapeの編集レイヤー機能を使用します。"))
     bool bUseLandscapeEditLayer = true;
 
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Course|OpenWorld|Landscape|Edit Layers")
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Course|OpenWorld|Landscape|Edit Layers", meta=(DisplayName="Landscape Edit Layer名", ToolTip="使用する既存Landscape Edit Layerの名前です。"))
     FName LandscapeEditLayerName = TEXT("RallyCourse");
 
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Course|OpenWorld|Landscape|Backup")
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Course|OpenWorld|Landscape|Backup", meta=(DisplayName="Heightmapを自動バックアップ", ToolTip="編集前のHeightmapをSavedフォルダへ保存します。"))
     bool bAutomaticallyBackupLandscapeHeightmap = true;
 
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Course|OpenWorld|Landscape|Backup")
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Course|OpenWorld|Landscape|Backup", meta=(DisplayName="Heightmapバックアップ先", ToolTip="バックアップファイルの保存先です。空欄ならProject/Savedを使用します。"))
     FDirectoryPath LandscapeHeightmapBackupDirectory;
 
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Course|OpenWorld|Landscape", meta=(ClampMin="0.0"))
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Course|OpenWorld|Landscape", meta=(DisplayName="道路切削深さ", ToolTip="道路より高い地形を下げる深さです。", ClampMin="0.0"))
     float LandscapeRoadCutDepth = 25.0f;
 
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Course|OpenWorld|Landscape", meta=(ClampMin="0.0"))
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Course|OpenWorld|Landscape", meta=(DisplayName="切削幅", ToolTip="道路周辺で切削する範囲です。", ClampMin="0.0"))
     float LandscapeCutWidth = 1200.0f;
 
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Course|OpenWorld|Landscape", meta=(ClampMin="0.0"))
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Course|OpenWorld|Landscape", meta=(DisplayName="切削接続幅", ToolTip="切削範囲から元地形へ滑らかにつなぐ幅です。", ClampMin="0.0"))
     float LandscapeBlendWidth = 600.0f;
 
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Course|OpenWorld|Landscape")
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Course|OpenWorld|Landscape", meta=(DisplayName="Landscape盛土を有効化", ToolTip="道路より低い地形へ盛土します。"))
     bool bEnableLandscapeFill = false;
 
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Course|OpenWorld|Landscape", meta=(ClampMin="0.0"))
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Course|OpenWorld|Landscape", meta=(DisplayName="盛土幅", ToolTip="盛土を適用する範囲です。", ClampMin="0.0"))
     float LandscapeFillWidth = 1200.0f;
 
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Course|OpenWorld|Landscape", meta=(ClampMin="0.0"))
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Course|OpenWorld|Landscape", meta=(DisplayName="盛土接続幅", ToolTip="盛土から元地形へ滑らかにつなぐ幅です。", ClampMin="0.0"))
     float LandscapeFillBlendWidth = 600.0f;
 
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Course|OpenWorld|Landscape", meta=(ClampMin="1"))
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Course|OpenWorld|Landscape", meta=(DisplayName="最大編集頂点数", ToolTip="一度のLandscape編集を制限する最大頂点数です。", ClampMin="1"))
     int32 LandscapeMaxEditedVertices = 4000000;
 
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Course|OpenWorld|Landscape|Embankment")
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Course|OpenWorld|Landscape|Embankment", meta=(DisplayName="盛土メッシュを生成", ToolTip="道路を支える盛土・法面メッシュを生成します。"))
     bool bGenerateEmbankment = false;
 
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Course|OpenWorld|Landscape|Embankment", meta=(ClampMin="0.0"))
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Course|OpenWorld|Landscape|Embankment", meta=(DisplayName="盛土幅", ToolTip="道路両側へ生成する盛土の幅です。", ClampMin="0.0"))
     float EmbankmentWidth = 1200.0f;
 
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Course|OpenWorld|Landscape|Embankment", meta=(ClampMin="0.0"))
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Course|OpenWorld|Landscape|Embankment", meta=(DisplayName="盛土深さ", ToolTip="盛土の深さです。", ClampMin="0.0"))
     float EmbankmentDepth = 300.0f;
 
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Course|OpenWorld|Landscape|Embankment", meta=(ClampMin="0.01"))
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Course|OpenWorld|Landscape|Embankment", meta=(DisplayName="法面勾配", ToolTip="盛土法面の勾配です。", ClampMin="0.01"))
     float EmbankmentSlopeRatio = 1.5f;
 
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Course|OpenWorld|Landscape|Embankment")
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Course|OpenWorld|Landscape|Embankment", meta=(DisplayName="地質レイヤー一覧", ToolTip="盛土を構成する地質レイヤーの一覧です。"))
     TArray<FRallyGeologyLayer> EmbankmentGeologyLayers;
 
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Course|OpenWorld|Landscape")
@@ -193,46 +193,46 @@ public:
 
     TArray<uint16> LandscapeCutAppliedHeightData;
 
-    UFUNCTION(CallInEditor, BlueprintCallable, Category="Course|Generation")
+    UFUNCTION(CallInEditor, BlueprintCallable, Category="コース|生成", meta=(DisplayName="コースを再生成", ToolTip="道路、車線、付属物、交差点をまとめて再生成します。"))
     void RebuildCourse();
 
-    UFUNCTION(CallInEditor, BlueprintCallable, Category="Course|Generation")
+    UFUNCTION(CallInEditor, BlueprintCallable, Category="コース|生成", meta=(DisplayName="道路だけ再生成", ToolTip="道路本体と道路Collisionだけを再生成します。"))
     void RebuildRoadOnly();
 
-    UFUNCTION(CallInEditor, BlueprintCallable, Category="Course|Generation")
+    UFUNCTION(CallInEditor, BlueprintCallable, Category="コース|生成", meta=(DisplayName="車線だけ再生成", ToolTip="車線マーキングだけを再生成します。"))
     void RebuildLanesOnly();
 
-    UFUNCTION(CallInEditor, BlueprintCallable, Category="Course|Generation")
+    UFUNCTION(CallInEditor, BlueprintCallable, Category="コース|生成", meta=(DisplayName="付属物だけ再生成", ToolTip="歩道、柵、擁壁、排水構造などを再生成します。"))
     void RebuildAccessoriesOnly();
 
-    UFUNCTION(CallInEditor, BlueprintCallable, Category="Course|OpenWorld|PCG")
+    UFUNCTION(CallInEditor, BlueprintCallable, Category="Course|OpenWorld|PCG", meta=(DisplayName="周辺環境を再生成", ToolTip="指定したPCG Graphでコース周辺の環境を再生成します。"))
     void RebuildEnvironment();
 
-    UFUNCTION(CallInEditor, BlueprintCallable, Category="Course|OpenWorld|PCG")
+    UFUNCTION(CallInEditor, BlueprintCallable, Category="Course|OpenWorld|PCG", meta=(DisplayName="周辺環境を削除", ToolTip="このActorが生成したPCG環境を削除します。"))
     void ClearEnvironment();
 
-    UFUNCTION(CallInEditor, BlueprintCallable, Category="Course|OpenWorld|PCG")
+    UFUNCTION(CallInEditor, BlueprintCallable, Category="Course|OpenWorld|PCG", meta=(DisplayName="環境PCG Graphを作成", ToolTip="指定したパスに環境用PCG Graphアセットを作成します。"))
     void CreateEnvironmentPCGGraphAsset();
 
-    UFUNCTION(CallInEditor, BlueprintCallable, Category="Course|Accessories|Profile Library")
+    UFUNCTION(CallInEditor, BlueprintCallable, Category="Course|Accessories|Profile Library", meta=(DisplayName="断面形状をインポート", ToolTip="FBX、OBJ、glTF、glBの断面Static Meshをライブラリへ追加します。"))
     void ImportSectionShapeFiles();
 
-    UFUNCTION(CallInEditor, BlueprintCallable, Category="Course|OpenWorld|Landscape")
+    UFUNCTION(CallInEditor, BlueprintCallable, Category="Course|OpenWorld|Landscape", meta=(DisplayName="Landscapeを切削・盛土", ToolTip="道路と付属物の外端に合わせてLandscapeを切削または盛土します。"))
     void RebuildLandscapeHeightmap();
 
-    UFUNCTION(BlueprintCallable, Category="Course|Editing")
+    UFUNCTION(BlueprintCallable, Category="コース|編集")
     FGuid AddNode(const FVector& WorldLocation);
 
-    UFUNCTION(BlueprintCallable, Category="Course|Editing")
+    UFUNCTION(BlueprintCallable, Category="コース|編集")
     bool RemoveNode(const FGuid& NodeId);
 
-    UFUNCTION(BlueprintCallable, Category="Course|Editing")
+    UFUNCTION(BlueprintCallable, Category="コース|編集")
     FGuid AddPointToSegment(const FGuid& SegmentId, float Alpha);
 
-    UFUNCTION(BlueprintCallable, Category="Course|Editing")
+    UFUNCTION(BlueprintCallable, Category="コース|編集")
     bool MovePointOnSegment(const FGuid& PointId, float Alpha);
 
-    UFUNCTION(BlueprintPure, Category="Course|Physics")
+    UFUNCTION(BlueprintPure, Category="コース|物理")
     float GetFrictionAtSegmentAlpha(const FGuid& SegmentId, float Alpha) const;
 
     bool GetEditorSegmentFrame(const FGuid& SegmentId, float Alpha, FVector& OutLocation, FVector& OutForward, FVector& OutRight) const;
