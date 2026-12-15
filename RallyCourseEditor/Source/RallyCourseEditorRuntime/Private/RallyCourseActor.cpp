@@ -1121,6 +1121,7 @@ FRallyLaneSettings ARallyCourseActor::EvaluateLaneSettings(const FRallyCourseSeg
         Result.Material = T < 0.5f ? From.Material : To.Material;
         Result.LateralOffset = FMath::Lerp(From.LateralOffset, To.LateralOffset, T);
         Result.Width = FMath::Lerp(From.Width, To.Width, T);
+        Result.Thickness = FMath::Lerp(From.Thickness, To.Thickness, T);
         Result.HeightOffset = FMath::Lerp(From.HeightOffset, To.HeightOffset, T);
         Result.DashLength = FMath::Lerp(From.DashLength, To.DashLength, T);
         Result.DashGap = FMath::Lerp(From.DashGap, To.DashGap, T);
@@ -1133,6 +1134,7 @@ FRallyLaneSettings ARallyCourseActor::EvaluateLaneSettings(const FRallyCourseSeg
     Result.Material = T < 0.5f ? Before->LaneSettings.Material : After->LaneSettings.Material;
     Result.LateralOffset = FMath::Lerp(Before->LaneSettings.LateralOffset, After->LaneSettings.LateralOffset, T);
     Result.Width = FMath::Lerp(Before->LaneSettings.Width, After->LaneSettings.Width, T);
+    Result.Thickness = FMath::Lerp(Before->LaneSettings.Thickness, After->LaneSettings.Thickness, T);
     Result.HeightOffset = FMath::Lerp(Before->LaneSettings.HeightOffset, After->LaneSettings.HeightOffset, T);
     Result.DashLength = FMath::Lerp(Before->LaneSettings.DashLength, After->LaneSettings.DashLength, T);
     Result.DashGap = FMath::Lerp(Before->LaneSettings.DashGap, After->LaneSettings.DashGap, T);
@@ -2009,6 +2011,7 @@ void ARallyCourseActor::BuildLaneMesh()
                     const float Crown = RallyCoursePrivate::CrownOffset(RoadSettings.Crown, LineNormalized, CenterOffset);
                     const FVector Center = Location + BankedRight * CenterOffset + SurfaceUp * (Crown + LaneSettings.HeightOffset);
                     const float HalfLineWidth = LaneSettings.Width * 0.5f * LineWeight;
+                    const float LineThickness = FMath::Max(0.0f, LaneSettings.Thickness);
                     const bool bDashed = LaneSettings.Type == ERallyLaneType::Dashed;
                     const float PatternLength = FMath::Max(1.0f, LaneSettings.DashLength + LaneSettings.DashGap);
                     const float Distance = DistanceBeforeSegment + EstimateSegmentDistance(Segment, A);
@@ -2016,15 +2019,28 @@ void ARallyCourseActor::BuildLaneMesh()
                     const FVector Left = Center - BankedRight * HalfLineWidth;
                     const FVector RightVertex = Center + BankedRight * HalfLineWidth;
                     const int32 CurrentVertex = Vertices.Num();
-                    Vertices.Append({ RallyCoursePrivate::ToLocalPosition(LaneMesh, Left), RallyCoursePrivate::ToLocalPosition(LaneMesh, RightVertex) });
-                    Normals.Append({ RallyCoursePrivate::ToLocalNormal(LaneMesh, SurfaceUp), RallyCoursePrivate::ToLocalNormal(LaneMesh, SurfaceUp) });
-                    UV0.Append({ FVector2D(Distance, 0.0f), FVector2D(Distance, 1.0f) });
+                    const FVector BottomLeft = Left - SurfaceUp * LineThickness;
+                    const FVector BottomRight = RightVertex - SurfaceUp * LineThickness;
+                    Vertices.Append({
+                        RallyCoursePrivate::ToLocalPosition(LaneMesh, Left),
+                        RallyCoursePrivate::ToLocalPosition(LaneMesh, RightVertex),
+                        RallyCoursePrivate::ToLocalPosition(LaneMesh, BottomLeft),
+                        RallyCoursePrivate::ToLocalPosition(LaneMesh, BottomRight) });
+                    Normals.Append({
+                        RallyCoursePrivate::ToLocalNormal(LaneMesh, SurfaceUp),
+                        RallyCoursePrivate::ToLocalNormal(LaneMesh, SurfaceUp),
+                        RallyCoursePrivate::ToLocalNormal(LaneMesh, -SurfaceUp),
+                        RallyCoursePrivate::ToLocalNormal(LaneMesh, -SurfaceUp) });
+                    UV0.Append({ FVector2D(Distance, 0.0f), FVector2D(Distance, 1.0f), FVector2D(Distance, 0.0f), FVector2D(Distance, 1.0f) });
                     SectionMaterial = LaneSettings.Material;
                     bHasAnySample = true;
                     if (bPatternActive && bPreviousActive && PreviousVertex != INDEX_NONE)
                     {
-                        // Keep lane-marking triangles facing the same upward direction as the road.
+                        // Top, bottom, and both longitudinal side faces of the thick marking.
                         Indices.Append({ PreviousVertex, PreviousVertex + 1, CurrentVertex, CurrentVertex, PreviousVertex + 1, CurrentVertex + 1 });
+                        Indices.Append({ PreviousVertex + 2, CurrentVertex + 2, PreviousVertex + 3, PreviousVertex + 3, CurrentVertex + 2, CurrentVertex + 3 });
+                        Indices.Append({ PreviousVertex, CurrentVertex, PreviousVertex + 2, PreviousVertex + 2, CurrentVertex, CurrentVertex + 2 });
+                        Indices.Append({ PreviousVertex + 1, PreviousVertex + 3, CurrentVertex + 1, CurrentVertex + 1, PreviousVertex + 3, CurrentVertex + 3 });
                     }
                     PreviousVertex = CurrentVertex;
                     bPreviousActive = bPatternActive;

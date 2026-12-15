@@ -162,6 +162,9 @@ struct RALLYCOURSEEDITORRUNTIME_API FRallyLaneSettings
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="車線", meta=(DisplayName="幅", ToolTip="道路、車線、または断面形状の幅です。", ClampMin="0.1"))
     float Width = 10.0f;
 
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="車線", meta=(DisplayName="厚さ", ToolTip="白線メッシュの下方向の厚さです。単位はcmです。", ClampMin="0.0"))
+    float Thickness = 0.5f;
+
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="車線", meta=(DisplayName="高さオフセット", ToolTip="路面からの高さです。"))
     float HeightOffset = 2.0f;
 
