@@ -245,6 +245,7 @@ public:
 #endif
 
 private:
+    void SyncNodesFromCenterlineSpline();
     void UpdateAutoTangents();
     void RebuildSplineFromNodes();
     void BuildRoadMesh();

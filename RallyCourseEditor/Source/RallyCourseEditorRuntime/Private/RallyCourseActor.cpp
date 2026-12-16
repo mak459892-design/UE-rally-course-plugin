@@ -156,12 +156,40 @@ void ARallyCourseActor::RebuildCourse()
         JunctionCollisionMeshes.Reset();
         return;
     }
+    SyncNodesFromCenterlineSpline();
     CourseData->EnsureValidIds();
     RebuildSplineFromNodes();
     RebuildRoadOnly();
     RebuildLanesOnly();
     RebuildAccessoriesOnly();
     RebuildEnvironment();
+}
+
+void ARallyCourseActor::SyncNodesFromCenterlineSpline()
+{
+#if WITH_EDITOR
+    if (!CourseData || !CenterlineSpline) return;
+    const int32 SplinePointCount = CenterlineSpline->GetNumberOfSplinePoints();
+    if (SplinePointCount != CourseData->Nodes.Num() || SplinePointCount == 0) return;
+
+    bool bChanged = false;
+    for (int32 Index = 0; Index < SplinePointCount; ++Index)
+    {
+        const FVector SplineWorldLocation = CenterlineSpline->GetLocationAtSplinePoint(Index, ESplineCoordinateSpace::World);
+        if (!CourseData->Nodes[Index].Location.Equals(SplineWorldLocation, 0.01f))
+        {
+            CourseData->Nodes[Index].Location = SplineWorldLocation;
+            bChanged = true;
+        }
+    }
+    if (bChanged)
+    {
+        CourseData->Modify();
+        CourseData->MarkPackageDirty();
+        MarkPackageDirty();
+        UE_LOG(LogTemp, Display, TEXT("RallyCourse: CenterlineSpline point locations synchronized to CourseData Nodes."));
+    }
+#endif
 }
 
 void ARallyCourseActor::RebuildRoadOnly()
