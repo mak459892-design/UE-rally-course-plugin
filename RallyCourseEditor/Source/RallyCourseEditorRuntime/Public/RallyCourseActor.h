@@ -83,6 +83,15 @@ public:
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="コース", meta=(DisplayName="コースData Asset", ToolTip="Node、Segment、Pointを格納したRallyCourseDataです。"))
     TObjectPtr<URallyCourseData> CourseData;
 
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="コース|編集", meta=(DisplayName="Node挿入対象Segment ID", ToolTip="途中にNodeを挿入するSegmentのIDです。"))
+    FGuid SelectedSegmentId;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="コース|編集", meta=(DisplayName="Node挿入位置Alpha", ToolTip="選択Segmentのどの位置にNodeを挿入するかです。", ClampMin="0.01", ClampMax="0.99"))
+    float SegmentInsertAlpha = 0.5f;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="コース|編集", meta=(DisplayName="先端Node延長距離", ToolTip="道路の先端へ追加するNodeまでの距離です。単位はcmです。", ClampMin="1.0"))
+    float NodeExtensionDistance = 1000.0f;
+
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="コース|生成", meta=(DisplayName="Segmentサンプル数", ToolTip="道路曲線を生成するサンプル数です。値を増やすと滑らかになります。"))
     int32 SamplesPerSegment = 16;
 
@@ -225,6 +234,15 @@ public:
 
     UFUNCTION(BlueprintCallable, Category="コース|編集")
     FGuid AddNode(const FVector& WorldLocation);
+
+    UFUNCTION(CallInEditor, BlueprintCallable, Category="コース|編集", meta=(DisplayName="道路の先端にNodeを追加", ToolTip="走行順の最後の道路端に新しいNodeとSegmentを追加します。"))
+    void AddNodeAtCourseEnd();
+
+    UFUNCTION(BlueprintCallable, Category="コース|編集", meta=(DisplayName="Segment途中にNodeを挿入", ToolTip="指定したSegmentをAlpha位置で2つに分割し、新しいNodeを挿入します。"))
+    FGuid InsertNodeIntoSegment(const FGuid& SegmentId, float Alpha);
+
+    UFUNCTION(CallInEditor, BlueprintCallable, Category="コース|編集", meta=(DisplayName="選択SegmentにNodeを挿入", ToolTip="Node挿入対象Segment IDと挿入位置Alphaを使ってSegmentを分割します。"))
+    void InsertNodeIntoSelectedSegment();
 
     UFUNCTION(BlueprintCallable, Category="コース|編集")
     bool RemoveNode(const FGuid& NodeId);

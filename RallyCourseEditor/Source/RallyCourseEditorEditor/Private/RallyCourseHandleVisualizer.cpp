@@ -12,10 +12,12 @@ class HRallyCourseHandleProxy : public HComponentVisProxy
 {
     DECLARE_HIT_PROXY();
 public:
-    HRallyCourseHandleProxy(const UActorComponent* InComponent, int32 InNodeIndex, const FGuid& InPointId)
-        : HComponentVisProxy(InComponent, HPP_Wireframe), NodeIndex(InNodeIndex), PointId(InPointId) {}
+    HRallyCourseHandleProxy(const UActorComponent* InComponent, int32 InNodeIndex, const FGuid& InPointId, const FGuid& InSegmentId = FGuid(), float InSegmentAlpha = 0.0f)
+        : HComponentVisProxy(InComponent, HPP_Wireframe), NodeIndex(InNodeIndex), PointId(InPointId), SegmentId(InSegmentId), SegmentAlpha(InSegmentAlpha) {}
     int32 NodeIndex = INDEX_NONE;
     FGuid PointId;
+    FGuid SegmentId;
+    float SegmentAlpha = 0.0f;
 };
 IMPLEMENT_HIT_PROXY(HRallyCourseHandleProxy, HComponentVisProxy);
 
@@ -43,6 +45,21 @@ public:
             PDI->DrawPoint(Location, FLinearColor(0.0f, 1.0f, 1.0f, 1.0f), 10.0f, SDPG_Foreground);
             PDI->SetHitProxy(nullptr);
         }
+        for (const FRallyCourseSegment& Segment : Actor->CourseData->Segments)
+        {
+            constexpr int32 SegmentPreviewSamples = 16;
+            for (int32 SampleIndex = 0; SampleIndex < SegmentPreviewSamples; ++SampleIndex)
+            {
+                const float A0 = static_cast<float>(SampleIndex) / SegmentPreviewSamples;
+                const float A1 = static_cast<float>(SampleIndex + 1) / SegmentPreviewSamples;
+                FVector Location0, Forward0, Right0, Location1, Forward1, Right1;
+                if (!Actor->GetEditorSegmentFrame(Segment.Id, A0, Location0, Forward0, Right0) ||
+                    !Actor->GetEditorSegmentFrame(Segment.Id, A1, Location1, Forward1, Right1)) continue;
+                PDI->SetHitProxy(new HRallyCourseHandleProxy(HandleComponent, INDEX_NONE, FGuid(), Segment.Id, (A0 + A1) * 0.5f));
+                PDI->DrawLine(Location0, Location1, FLinearColor(0.15f, 0.55f, 1.0f, 1.0f), SDPG_Foreground, 3.0f);
+                PDI->SetHitProxy(nullptr);
+            }
+        }
     }
 
     virtual bool VisProxyHandleClick(FEditorViewportClient*, HComponentVisProxy* VisProxy, const FViewportClick&) override
@@ -60,6 +77,12 @@ public:
             SelectedNodeId = Actor->CourseData->Nodes[SelectedNodeIndex].Id;
         }
         SelectedPointId = Proxy->PointId;
+        if (Proxy->SegmentId.IsValid())
+        {
+            Actor->SelectedSegmentId = Proxy->SegmentId;
+            Actor->SegmentInsertAlpha = FMath::Clamp(Proxy->SegmentAlpha, 0.01f, 0.99f);
+            Actor->MarkPackageDirty();
+        }
         return true;
     }
 

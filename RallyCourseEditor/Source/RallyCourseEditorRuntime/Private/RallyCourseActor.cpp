@@ -1019,6 +1019,109 @@ FGuid ARallyCourseActor::AddNode(const FVector& WorldLocation)
     return Node.Id;
 }
 
+void ARallyCourseActor::AddNodeAtCourseEnd()
+{
+    if (!CourseData) return;
+    const TArray<int32> OrderedSegments = GetOrderedSegmentIndices();
+    if (OrderedSegments.Num() == 0) return;
+
+    const FRallyCourseSegment& LastSegment = CourseData->Segments[OrderedSegments.Last()];
+    const FRallyCourseNode* EndNode = CourseData->FindNode(LastSegment.EndNodeId);
+    if (!EndNode) return;
+    const float AddDistance = FMath::Max(1.0f, NodeExtensionDistance);
+    FVector Direction = EndNode->LeaveTangent.GetSafeNormal();
+    if (Direction.IsNearlyZero())
+    {
+        const FRallyCourseNode* StartNode = CourseData->FindNode(LastSegment.StartNodeId);
+        Direction = StartNode ? (EndNode->Location - StartNode->Location).GetSafeNormal() : FVector::ForwardVector;
+    }
+    AddNode(EndNode->Location + Direction * AddDistance);
+}
+
+FGuid ARallyCourseActor::InsertNodeIntoSegment(const FGuid& SegmentId, float Alpha)
+{
+    if (!CourseData) return FGuid();
+    const int32 SegmentIndex = CourseData->Segments.IndexOfByPredicate([&SegmentId](const FRallyCourseSegment& Candidate)
+    {
+        return Candidate.Id == SegmentId;
+    });
+    if (!CourseData->Segments.IsValidIndex(SegmentIndex)) return FGuid();
+    const float SplitAlpha = FMath::Clamp(Alpha, 0.01f, 0.99f);
+    FRallyCourseSegment OriginalSegment = CourseData->Segments[SegmentIndex];
+    const FRallyCourseNode* StartNode = CourseData->FindNode(OriginalSegment.StartNodeId);
+    const FRallyCourseNode* EndNode = CourseData->FindNode(OriginalSegment.EndNodeId);
+    if (!StartNode || !EndNode) return FGuid();
+
+    FVector NewLocation, Forward, Right;
+    if (!GetSegmentFrame(OriginalSegment, SplitAlpha, NewLocation, Forward, Right)) return FGuid();
+    const FGuid NewNodeId = FGuid::NewGuid();
+    const FGuid SecondSegmentId = FGuid::NewGuid();
+
+#if WITH_EDITOR
+    FScopedTransaction Transaction(NSLOCTEXT("RallyCourse", "InsertRallyCourseNode", "Insert Rally Course Node"));
+#endif
+    Modify();
+    CourseData->Modify();
+
+    FRallyCourseNode NewNode;
+    NewNode.Id = NewNodeId;
+    NewNode.Location = NewLocation;
+    NewNode.bAutoTangent = true;
+    const float FirstLength = FMath::Max(1.0f, EstimateSegmentDistance(OriginalSegment, SplitAlpha));
+    const float SecondLength = FMath::Max(1.0f, EstimateSegmentDistance(OriginalSegment, 1.0f) - FirstLength);
+    NewNode.ArriveTangent = Forward * (FirstLength * 0.5f);
+    NewNode.LeaveTangent = Forward * (SecondLength * 0.5f);
+
+    const int32 StartNodeIndex = CourseData->Nodes.IndexOfByPredicate([&OriginalSegment](const FRallyCourseNode& Node)
+    {
+        return Node.Id == OriginalSegment.StartNodeId;
+    });
+    CourseData->Nodes.Insert(NewNode, StartNodeIndex == INDEX_NONE ? CourseData->Nodes.Num() : StartNodeIndex + 1);
+
+    FRallyCourseSegment FirstSegment = OriginalSegment;
+    FirstSegment.EndNodeId = NewNodeId;
+    FirstSegment.PointIds.Reset();
+    FRallyCourseSegment SecondSegment = OriginalSegment;
+    SecondSegment.Id = SecondSegmentId;
+    SecondSegment.StartNodeId = NewNodeId;
+    SecondSegment.PointIds.Reset();
+    CourseData->Segments[SegmentIndex] = FirstSegment;
+    CourseData->Segments.Add(SecondSegment);
+
+    for (FRallyCoursePoint& Point : CourseData->Points)
+    {
+        if (Point.SegmentId != SegmentId) continue;
+        if (Point.Alpha <= SplitAlpha)
+        {
+            Point.SegmentId = FirstSegment.Id;
+            Point.Alpha = FMath::Clamp(Point.Alpha / SplitAlpha, 0.0f, 1.0f);
+            CourseData->Segments[SegmentIndex].PointIds.Add(Point.Id);
+        }
+        else
+        {
+            Point.SegmentId = SecondSegment.Id;
+            Point.Alpha = FMath::Clamp((Point.Alpha - SplitAlpha) / (1.0f - SplitAlpha), 0.0f, 1.0f);
+            CourseData->Segments.Last().PointIds.Add(Point.Id);
+        }
+    }
+
+    const int32 TraversalIndex = CourseData->TraversalSegmentOrder.IndexOfByKey(SegmentId);
+    if (TraversalIndex != INDEX_NONE)
+    {
+        CourseData->TraversalSegmentOrder.Insert(SecondSegment.Id, TraversalIndex + 1);
+    }
+    CourseData->MarkPackageDirty();
+    MarkPackageDirty();
+    RebuildCourse();
+    return NewNodeId;
+}
+
+void ARallyCourseActor::InsertNodeIntoSelectedSegment()
+{
+    if (!SelectedSegmentId.IsValid()) return;
+    InsertNodeIntoSegment(SelectedSegmentId, SegmentInsertAlpha);
+}
+
 bool ARallyCourseActor::RemoveNode(const FGuid& NodeId)
 {
     if (!CourseData) return false;
@@ -1186,6 +1289,8 @@ FRallyLaneSettings ARallyCourseActor::EvaluateLaneSettings(const FRallyCourseSeg
         Result.LateralOffset = FMath::Lerp(From.LateralOffset, To.LateralOffset, T);
         Result.Width = FMath::Lerp(From.Width, To.Width, T);
         Result.Thickness = FMath::Lerp(From.Thickness, To.Thickness, T);
+        Result.bGenerateEdgeLines = T < 0.5f ? From.bGenerateEdgeLines : To.bGenerateEdgeLines;
+        Result.EdgeLineOffset = FMath::Lerp(From.EdgeLineOffset, To.EdgeLineOffset, T);
         Result.HeightOffset = FMath::Lerp(From.HeightOffset, To.HeightOffset, T);
         Result.DashLength = FMath::Lerp(From.DashLength, To.DashLength, T);
         Result.DashGap = FMath::Lerp(From.DashGap, To.DashGap, T);
@@ -1199,6 +1304,8 @@ FRallyLaneSettings ARallyCourseActor::EvaluateLaneSettings(const FRallyCourseSeg
     Result.LateralOffset = FMath::Lerp(Before->LaneSettings.LateralOffset, After->LaneSettings.LateralOffset, T);
     Result.Width = FMath::Lerp(Before->LaneSettings.Width, After->LaneSettings.Width, T);
     Result.Thickness = FMath::Lerp(Before->LaneSettings.Thickness, After->LaneSettings.Thickness, T);
+    Result.bGenerateEdgeLines = T < 0.5f ? Before->LaneSettings.bGenerateEdgeLines : After->LaneSettings.bGenerateEdgeLines;
+    Result.EdgeLineOffset = FMath::Lerp(Before->LaneSettings.EdgeLineOffset, After->LaneSettings.EdgeLineOffset, T);
     Result.HeightOffset = FMath::Lerp(Before->LaneSettings.HeightOffset, After->LaneSettings.HeightOffset, T);
     Result.DashLength = FMath::Lerp(Before->LaneSettings.DashLength, After->LaneSettings.DashLength, T);
     Result.DashGap = FMath::Lerp(Before->LaneSettings.DashGap, After->LaneSettings.DashGap, T);
@@ -2013,7 +2120,7 @@ void ARallyCourseActor::BuildLaneMesh()
         const FRallyCourseSegment& Segment = CourseData->Segments[OrderedIndex];
         const float SegmentLength = EstimateSegmentDistance(Segment, 1.0f);
 
-        const int32 MaxLaneLines = 32;
+        const int32 MaxLaneLines = 34;
         for (int32 DoublePass = 0; DoublePass < 2; ++DoublePass)
         {
             for (int32 LineIndex = 0; LineIndex < MaxLaneLines; ++LineIndex)
@@ -2032,7 +2139,8 @@ void ARallyCourseActor::BuildLaneMesh()
                     const float A = static_cast<float>(i) / Samples;
                     const FRallyLaneSettings LaneSettings = EvaluateLaneSettings(Segment, A);
                     const float LaneCount = FMath::Clamp(EvaluateLaneCount(Segment, A), 1.0f, static_cast<float>(MaxLaneLines + 1));
-                    const int32 LineCount = FMath::Max(1, FMath::CeilToInt(LaneCount) - 1);
+                    const int32 CenterLineCount = FMath::Max(1, FMath::CeilToInt(LaneCount) - 1);
+                    const int32 LineCount = CenterLineCount + (LaneSettings.bGenerateEdgeLines ? 2 : 0);
                     if (LineIndex >= LineCount)
                     {
                         bPreviousActive = false;
@@ -2045,7 +2153,10 @@ void ARallyCourseActor::BuildLaneMesh()
                         PreviousVertex = INDEX_NONE;
                         continue;
                     }
-                    const float LineWeight = FMath::Clamp(LaneCount - static_cast<float>(LineIndex + 1), 0.0f, 1.0f);
+                    const bool bIsEdgeLine = LaneSettings.bGenerateEdgeLines && LineIndex >= CenterLineCount;
+                    const float LineWeight = bIsEdgeLine
+                        ? 1.0f
+                        : FMath::Clamp(LaneCount - static_cast<float>(LineIndex + 1), 0.0f, 1.0f);
                     if (LineWeight <= KINDA_SMALL_NUMBER)
                     {
                         bPreviousActive = false;
@@ -2062,13 +2173,18 @@ void ARallyCourseActor::BuildLaneMesh()
                     }
                     const FRallyRoadSettings RoadSettings = EvaluateSettings(Segment, A);
                     const float HalfRoadWidth = RoadSettings.Width * 0.5f;
-                    const float LineNormalized = LaneCount > 1.0f
-                        ? (-1.0f + 2.0f * static_cast<float>(LineIndex + 1) / LaneCount)
-                        : 0.0f;
+                    const float LineNormalized = bIsEdgeLine
+                        ? (LineIndex == CenterLineCount ? -1.0f : 1.0f)
+                        : (LaneCount > 1.0f
+                            ? (-1.0f + 2.0f * static_cast<float>(LineIndex + 1) / LaneCount)
+                            : 0.0f);
                     const float DoubleOffset = LaneSettings.Type == ERallyLaneType::Double
                         ? (DoublePass == 0 ? -1.0f : 1.0f) * LaneSettings.Width * 1.5f
                         : 0.0f;
-                    const float CenterOffset = LineNormalized * HalfRoadWidth + LaneSettings.LateralOffset + DoubleOffset;
+                    const float EdgeInset = FMath::Max(0.0f, LaneSettings.EdgeLineOffset + LaneSettings.Width * 0.5f);
+                    const float CenterOffset = bIsEdgeLine
+                        ? LineNormalized * FMath::Max(0.0f, HalfRoadWidth - EdgeInset) + LaneSettings.LateralOffset + DoubleOffset
+                        : LineNormalized * HalfRoadWidth + LaneSettings.LateralOffset + DoubleOffset;
                     const float BankRadians = FMath::DegreesToRadians(RoadSettings.BankAngle);
                     const FVector BankedRight = FQuat(Forward, BankRadians).RotateVector(Right).GetSafeNormal();
                     const FVector SurfaceUp = FVector::CrossProduct(Forward, BankedRight).GetSafeNormal();

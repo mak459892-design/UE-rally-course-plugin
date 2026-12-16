@@ -165,6 +165,12 @@ struct RALLYCOURSEEDITORRUNTIME_API FRallyLaneSettings
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="車線", meta=(DisplayName="厚さ", ToolTip="白線メッシュの下方向の厚さです。単位はcmです。", ClampMin="0.0"))
     float Thickness = 0.5f;
 
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="車線", meta=(DisplayName="道路端の車線を生成", ToolTip="道路の左右端にも車線マーキングを生成します。"))
+    bool bGenerateEdgeLines = false;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="車線", meta=(DisplayName="道路端からの距離", ToolTip="道路端から車線中心までの距離です。単位はcmです。", ClampMin="0.0"))
+    float EdgeLineOffset = 0.0f;
+
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="車線", meta=(DisplayName="高さオフセット", ToolTip="路面からの高さです。"))
     float HeightOffset = 2.0f;
 
