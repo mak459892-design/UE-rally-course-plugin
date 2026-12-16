@@ -12,6 +12,7 @@
 #include "ScopedTransaction.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
+#include "Misc/MessageDialog.h"
 #include "Serialization/BufferArchive.h"
 #include "AssetRegistry/AssetRegistryModule.h"
 #include "AssetToolsModule.h"
@@ -157,11 +158,65 @@ void ARallyCourseActor::RebuildCourse()
         return;
     }
     CourseData->EnsureValidIds();
+    if (!ConfirmSharpJunctions()) return;
     RebuildSplineFromNodes();
     RebuildRoadOnly();
     RebuildLanesOnly();
     RebuildAccessoriesOnly();
     RebuildEnvironment();
+}
+
+bool ARallyCourseActor::ConfirmSharpJunctions() const
+{
+#if WITH_EDITOR
+    if (!CourseData || CourseData->Nodes.Num() == 0) return true;
+    FString WarningText;
+    const float Threshold = FMath::Clamp(JunctionAngleWarningThreshold, 1.0f, 179.0f);
+
+    for (const FRallyCourseNode& Node : CourseData->Nodes)
+    {
+        TArray<const FRallyCourseSegment*> IncomingSegments;
+        TArray<const FRallyCourseSegment*> OutgoingSegments;
+        for (const FRallyCourseSegment& Segment : CourseData->Segments)
+        {
+            if (Segment.EndNodeId == Node.Id) IncomingSegments.Add(&Segment);
+            if (Segment.StartNodeId == Node.Id) OutgoingSegments.Add(&Segment);
+        }
+        for (const FRallyCourseSegment* Incoming : IncomingSegments)
+        {
+            const FRallyCourseNode* IncomingStart = CourseData->FindNode(Incoming->StartNodeId);
+            if (!IncomingStart) continue;
+            const FVector IncomingDirection = (Node.Location - IncomingStart->Location).GetSafeNormal();
+            for (const FRallyCourseSegment* Outgoing : OutgoingSegments)
+            {
+                if (Incoming == Outgoing) continue;
+                const FRallyCourseNode* OutgoingEnd = CourseData->FindNode(Outgoing->EndNodeId);
+                if (!OutgoingEnd) continue;
+                const FVector OutgoingDirection = (OutgoingEnd->Location - Node.Location).GetSafeNormal();
+                if (IncomingDirection.IsNearlyZero() || OutgoingDirection.IsNearlyZero()) continue;
+                const float Angle = FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(FVector::DotProduct(IncomingDirection, OutgoingDirection), -1.0f, 1.0f)));
+                if (Angle <= Threshold) continue;
+
+                const FRallyRoadSettings IncomingSettings = EvaluateSettings(*Incoming, 1.0f);
+                const FRallyRoadSettings OutgoingSettings = EvaluateSettings(*Outgoing, 0.0f);
+                FString DifficultSettings = TEXT("Node位置・接線");
+                if (!FMath::IsNearlyEqual(IncomingSettings.BankAngle, OutgoingSettings.BankAngle, 0.5f)) DifficultSettings += TEXT("、バンク角");
+                if (!FMath::IsNearlyEqual(IncomingSettings.Width, OutgoingSettings.Width, 1.0f)) DifficultSettings += TEXT("、道路幅");
+                if (IncomingSettings.RoadType != OutgoingSettings.RoadType) DifficultSettings += TEXT("、路面種類");
+                WarningText += FString::Printf(TEXT("\n・Segment %s → Segment %s\n  接続角度: %.1f度 / 閾値: %.1f度\n  接続が難しい設定: %s\n"),
+                    *Incoming->Id.ToString(), *Outgoing->Id.ToString(), Angle, Threshold, *DifficultSettings);
+            }
+        }
+    }
+    if (WarningText.IsEmpty()) return true;
+
+    const FText Message = FText::FromString(
+        FString(TEXT("Segment間の接続角度が急で、設定を維持したまま滑らかに接続できない可能性があります。\n\n")) + WarningText +
+        TEXT("\nYes: バンク角などの設定を無視して、道路を強制生成します。\nNo: 生成をキャンセルします。Nodeや設定を調整してください。"));
+    return FMessageDialog::Open(EAppMsgType::YesNo, Message) == EAppReturnType::Yes;
+#else
+    return true;
+#endif
 }
 
 void ARallyCourseActor::RebuildCourseFromCenterlineSpline()

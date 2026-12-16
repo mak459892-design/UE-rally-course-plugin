@@ -107,6 +107,9 @@ public:
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="コース|交差点", meta=(DisplayName="交差点トリミング距離", ToolTip="交差点Nodeから道路端を内側へ移動する距離です。", ClampMin="0.0"))
     float JunctionRoadTrimDistance = 150.0f;
 
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="コース|生成", meta=(DisplayName="接続角度警告閾値", ToolTip="Segment接続角度がこの値を超えると、接続困難の確認を表示します。単位は度です。", ClampMin="1.0", ClampMax="179.0"))
+    float JunctionAngleWarningThreshold = 60.0f;
+
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Course|Accessories|Profile Library", meta=(DisplayName="断面形状ライブラリ", ToolTip="インポートした断面Static Meshの一覧です。"))
     TArray<TObjectPtr<UStaticMesh>> SectionShapeLibrary;
 
@@ -266,6 +269,7 @@ public:
 #endif
 
 private:
+    bool ConfirmSharpJunctions() const;
     void SyncNodesFromCenterlineSpline();
     void UpdateAutoTangents();
     void RebuildSplineFromNodes();
