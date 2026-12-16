@@ -176,9 +176,22 @@ void ARallyCourseActor::SyncNodesFromCenterlineSpline()
     for (int32 Index = 0; Index < SplinePointCount; ++Index)
     {
         const FVector SplineWorldLocation = CenterlineSpline->GetLocationAtSplinePoint(Index, ESplineCoordinateSpace::World);
-        if (!CourseData->Nodes[Index].Location.Equals(SplineWorldLocation, 0.01f))
+        const bool bLocationChanged = !CourseData->Nodes[Index].Location.Equals(SplineWorldLocation, 0.01f);
+        if (bLocationChanged)
         {
             CourseData->Nodes[Index].Location = SplineWorldLocation;
+            bChanged = true;
+        }
+
+        const FVector SplineArriveTangent = CenterlineSpline->GetArriveTangentAtSplinePoint(Index, ESplineCoordinateSpace::World);
+        const FVector SplineLeaveTangent = CenterlineSpline->GetLeaveTangentAtSplinePoint(Index, ESplineCoordinateSpace::World);
+        const bool bTangentsChanged = !CourseData->Nodes[Index].ArriveTangent.Equals(SplineArriveTangent, 0.01f) ||
+            !CourseData->Nodes[Index].LeaveTangent.Equals(SplineLeaveTangent, 0.01f);
+        if (bTangentsChanged && !bLocationChanged)
+        {
+            CourseData->Nodes[Index].ArriveTangent = SplineArriveTangent;
+            CourseData->Nodes[Index].LeaveTangent = SplineLeaveTangent;
+            CourseData->Nodes[Index].bAutoTangent = false;
             bChanged = true;
         }
     }
