@@ -1000,6 +1000,11 @@ FGuid ARallyCourseActor::AddNode(const FVector& WorldLocation)
 #endif
     Modify();
     CourseData->Modify();
+    const FGuid PreviousNodeId = CourseData->Nodes.Num() > 0 ? CourseData->Nodes.Last().Id : FGuid();
+    const FRallyCourseSegment* PreviousSegment = CourseData->Segments.FindByPredicate([&PreviousNodeId](const FRallyCourseSegment& Candidate)
+    {
+        return Candidate.EndNodeId == PreviousNodeId;
+    });
     FRallyCourseNode Node;
     Node.Id = FGuid::NewGuid();
     Node.Location = WorldLocation;
@@ -1009,8 +1014,14 @@ FGuid ARallyCourseActor::AddNode(const FVector& WorldLocation)
     {
         FRallyCourseSegment Segment;
         Segment.Id = FGuid::NewGuid();
-        Segment.StartNodeId = CourseData->Nodes[CourseData->Nodes.Num() - 2].Id;
+        Segment.StartNodeId = PreviousNodeId;
         Segment.EndNodeId = CourseData->Nodes.Last().Id;
+        if (PreviousSegment)
+        {
+            Segment.BaseSettings = PreviousSegment->BaseSettings;
+            Segment.LaneSettings = PreviousSegment->LaneSettings;
+            Segment.Accessories = PreviousSegment->Accessories;
+        }
         CourseData->Segments.Add(Segment);
     }
     CourseData->MarkPackageDirty();
