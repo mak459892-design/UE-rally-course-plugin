@@ -227,6 +227,9 @@ public:
     bool RemoveNode(const FGuid& NodeId);
 
     UFUNCTION(BlueprintCallable, Category="コース|編集")
+    bool MoveNode(const FGuid& NodeId, const FVector& NewWorldLocation);
+
+    UFUNCTION(BlueprintCallable, Category="コース|編集")
     FGuid AddPointToSegment(const FGuid& SegmentId, float Alpha);
 
     UFUNCTION(BlueprintCallable, Category="コース|編集")

@@ -995,6 +995,24 @@ bool ARallyCourseActor::RemoveNode(const FGuid& NodeId)
     return true;
 }
 
+bool ARallyCourseActor::MoveNode(const FGuid& NodeId, const FVector& NewWorldLocation)
+{
+    if (!CourseData) return false;
+    const int32 NodeIndex = CourseData->Nodes.IndexOfByPredicate([&NodeId](const FRallyCourseNode& Candidate)
+    {
+        return Candidate.Id == NodeId;
+    });
+    if (!CourseData->Nodes.IsValidIndex(NodeIndex)) return false;
+
+    Modify();
+    CourseData->Modify();
+    CourseData->Nodes[NodeIndex].Location = NewWorldLocation;
+    CourseData->MarkPackageDirty();
+    MarkPackageDirty();
+    RebuildCourse();
+    return true;
+}
+
 FGuid ARallyCourseActor::AddPointToSegment(const FGuid& SegmentId, float Alpha)
 {
     if (!CourseData) return FGuid();

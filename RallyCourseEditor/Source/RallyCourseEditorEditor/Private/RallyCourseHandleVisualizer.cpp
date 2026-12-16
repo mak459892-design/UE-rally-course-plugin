@@ -94,7 +94,8 @@ public:
         if (CurrentNodeIndex != INDEX_NONE && SelectedActor->CourseData->Nodes.IsValidIndex(CurrentNodeIndex))
         {
             FRallyCourseNode& Node = SelectedActor->CourseData->Nodes[CurrentNodeIndex];
-            Node.Location += DeltaTranslate;
+            const FVector NewLocation = Node.Location + DeltaTranslate;
+            if (!SelectedActor->MoveNode(Node.Id, NewLocation)) return false;
             SelectedNodeIndex = CurrentNodeIndex;
         }
         else
