@@ -804,41 +804,14 @@ void ARallyCourseActor::RebuildLandscapeHeightmap()
     Modify();
     TargetLandscape->Modify();
     LandscapeInfo->Modify();
+    // ここで前回のBaselineへ自動復元してはいけません。
+    // 旧処理は、1回目の掘削後に「全て保存」で表示が更新された状態で再実行すると、
+    // 前回の切削前HeightmapをLandscapeへ戻してしまい、ユーザーには掘削が解除された
+    // ように見えていました。Baselineはバックアップ・記録用として保持し、再実行時は
+    // 現在のLandscapeを入力として追加の切削・盛土だけを適用します。
     if (LandscapeCutBaselineLandscape == TargetLandscape && LandscapeCutBaselineHeightData.Num() > 0)
     {
-        const int32 BaselineWidth = LandscapeCutBaselineMaxX - LandscapeCutBaselineMinX + 1;
-        const int32 BaselineHeight = LandscapeCutBaselineMaxY - LandscapeCutBaselineMinY + 1;
-        const int64 BaselineVertexCount = static_cast<int64>(BaselineWidth) * static_cast<int64>(BaselineHeight);
-        if (BaselineWidth > 0 && BaselineHeight > 0 && BaselineVertexCount <= static_cast<int64>(TNumericLimits<int32>::Max()) && LandscapeCutBaselineHeightData.Num() == BaselineVertexCount && LandscapeCutAppliedHeightData.Num() == LandscapeCutBaselineHeightData.Num())
-        {
-            if (LandscapeCutBaselineMinX < LandscapeExtent.Min.X || LandscapeCutBaselineMinY < LandscapeExtent.Min.Y ||
-                LandscapeCutBaselineMaxX > LandscapeExtent.Max.X || LandscapeCutBaselineMaxY > LandscapeExtent.Max.Y)
-            {
-                UE_LOG(LogTemp, Warning, TEXT("RallyCourse: Landscape extent no longer contains the previous cut/fill baseline; refusing to rebuild."));
-                return;
-            }
-            TArray<uint16> CurrentAppliedHeightData;
-            CurrentAppliedHeightData.SetNumUninitialized(LandscapeCutBaselineHeightData.Num());
-            FHeightmapAccessor<false> CurrentAccessor(LandscapeInfo);
-            CurrentAccessor.GetDataFast(LandscapeCutBaselineMinX, LandscapeCutBaselineMinY, LandscapeCutBaselineMaxX, LandscapeCutBaselineMaxY, CurrentAppliedHeightData.GetData());
-            if (CurrentAppliedHeightData == LandscapeCutAppliedHeightData)
-            {
-                FHeightmapAccessor<false> RestoreAccessor(LandscapeInfo);
-                RestoreAccessor.SetData(LandscapeCutBaselineMinX, LandscapeCutBaselineMinY, LandscapeCutBaselineMaxX, LandscapeCutBaselineMaxY, LandscapeCutBaselineHeightData.GetData());
-                RestoreAccessor.Flush();
-            }
-            else
-            {
-                const bool bRequestedRangeChanged = LandscapeCutBaselineMinX != MinX || LandscapeCutBaselineMinY != MinY ||
-                    LandscapeCutBaselineMaxX != MaxX || LandscapeCutBaselineMaxY != MaxY;
-                if (bRequestedRangeChanged)
-                {
-                    UE_LOG(LogTemp, Warning, TEXT("RallyCourse: Landscape was edited externally and the requested cut range changed; refusing to rebuild so the previous cut remains tracked."));
-                    return;
-                }
-                UE_LOG(LogTemp, Warning, TEXT("RallyCourse: Landscape changed outside the previous cut; preserving the current edit as the new baseline."));
-            }
-        }
+        UE_LOG(LogTemp, Display, TEXT("RallyCourse: 前回のLandscape切削Baselineは復元せず、現在のLandscape高さを維持して再計算します。"));
     }
 
     const int32 Width = MaxX - MinX + 1;
