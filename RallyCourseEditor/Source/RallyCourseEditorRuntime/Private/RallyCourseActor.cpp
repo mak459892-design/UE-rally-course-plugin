@@ -521,6 +521,10 @@ void ARallyCourseActor::RebuildLandscapeHeightmap()
         UE_LOG(LogTemp, Warning, TEXT("RallyCourse: LandscapeEditLayerName is empty."));
         return;
     }
+    if (bUseLandscapeEditLayer)
+    {
+        UE_LOG(LogTemp, Warning, TEXT("RallyCourse: Landscape Edit Layer名 '%s' は現在のHeightmapAccessorの書き込み先を切り替えません。Landscapeでこのレイヤーを選択してから実行してください。"), *LandscapeEditLayerName.ToString());
+    }
 
     ULandscapeInfo* LandscapeInfo = TargetLandscape->GetLandscapeInfo();
     if (!LandscapeInfo)
@@ -847,6 +851,9 @@ void ARallyCourseActor::RebuildLandscapeHeightmap()
     HeightData.SetNumUninitialized(Width * Height);
     FHeightmapAccessor<false> HeightmapAccessor(LandscapeInfo);
     HeightmapAccessor.GetDataFast(MinX, MinY, MaxX, MaxY, HeightData.GetData());
+    int32 ModifiedVertexCount = 0;
+    float HighestCurrentWorldZ = -TNumericLimits<float>::Max();
+    float LowestTargetWorldZ = TNumericLimits<float>::Max();
     LandscapeCutBaselineLandscape = TargetLandscape;
     LandscapeCutBaselineMinX = MinX;
     LandscapeCutBaselineMinY = MinY;
@@ -964,6 +971,8 @@ void ARallyCourseActor::RebuildLandscapeHeightmap()
             const FVector LocalBasePosition(LandscapeLocalXY.X, LandscapeLocalXY.Y, 0.0f);
             const float CurrentWorldZ = LandscapeTransform.TransformPosition(FVector(LandscapeLocalXY.X, LandscapeLocalXY.Y, CurrentLocalZ)).Z;
             const float TargetWorldZ = bNearestIsExactBoundary ? NearestRoadWorldZ : NearestRoadWorldZ - FMath::Max(0.0f, LandscapeRoadCutDepth);
+            HighestCurrentWorldZ = FMath::Max(HighestCurrentWorldZ, CurrentWorldZ);
+            LowestTargetWorldZ = FMath::Min(LowestTargetWorldZ, TargetWorldZ);
             const float BaseWorldZ = LandscapeTransform.TransformPosition(LocalBasePosition).Z;
             const float TargetLocalZ = (TargetWorldZ - BaseWorldZ) / WorldZPerLandscapeLocalZ;
             float NewLocalZ = CurrentLocalZ;
@@ -986,8 +995,18 @@ void ARallyCourseActor::RebuildLandscapeHeightmap()
                     : 1.0f;
                 NewLocalZ = FMath::Lerp(NewLocalZ, TargetLocalZ, FillFalloff);
             }
-            HeightData[DataIndex] = static_cast<uint16>(FMath::Clamp(FMath::RoundToInt(32768.0f + NewLocalZ * 128.0f), 0, 65535));
+            const uint16 OldHeight = HeightData[DataIndex];
+            const uint16 NewHeight = static_cast<uint16>(FMath::Clamp(FMath::RoundToInt(32768.0f + NewLocalZ * 128.0f), 0, 65535));
+            if (NewHeight != OldHeight) ++ModifiedVertexCount;
+            HeightData[DataIndex] = NewHeight;
         }
+    }
+    UE_LOG(LogTemp, Display, TEXT("RallyCourse: Landscape掘削判定。編集範囲=%dx%d、変更頂点数=%d、現在地形最大Z=%.2f、目標地形最小Z=%.2f、道路切削深さ=%.2f"),
+        Width, Height, ModifiedVertexCount, HighestCurrentWorldZ, LowestTargetWorldZ, LandscapeRoadCutDepth);
+    if (ModifiedVertexCount == 0)
+    {
+        UE_LOG(LogTemp, Warning, TEXT("RallyCourse: Landscapeの高さが1頂点も変化しませんでした。Output Logの現在地形Zと目標Z、対象Landscape、選択中のEdit Layerを確認してください。"));
+        return;
     }
     HeightmapAccessor.SetData(MinX, MinY, MaxX, MaxY, HeightData.GetData());
     HeightmapAccessor.Flush();
