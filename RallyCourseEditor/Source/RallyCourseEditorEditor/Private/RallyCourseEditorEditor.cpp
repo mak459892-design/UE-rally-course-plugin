@@ -31,6 +31,22 @@ static FReply RebuildSelectedCourse()
     return FReply::Handled();
 }
 
+static FReply RebuildSelectedCourseFromCenterlineSpline()
+{
+    if (!GEditor) return FReply::Handled();
+    USelection* SelectedActors = GEditor->GetSelectedActors();
+    for (FSelectionIterator It(*SelectedActors); It; ++It)
+    {
+        if (ARallyCourseActor* Course = Cast<ARallyCourseActor>(*It))
+        {
+            Course->Modify();
+            Course->RebuildCourseFromCenterlineSpline();
+            return FReply::Handled();
+        }
+    }
+    return FReply::Handled();
+}
+
 static TSharedRef<SDockTab> SpawnRallyCourseTab(const FSpawnTabArgs&)
 {
     return SNew(SDockTab)
@@ -48,6 +64,10 @@ static TSharedRef<SDockTab> SpawnRallyCourseTab(const FSpawnTabArgs&)
                 [ SNew(SButton)
                     .Text(FText::FromString(TEXT("選択中のコースを再生成")))
                     .OnClicked(FOnClicked::CreateStatic(&RebuildSelectedCourse)) ]
+                + SVerticalBox::Slot().AutoHeight().Padding(0, 8, 0, 0)
+                [ SNew(SButton)
+                    .Text(FText::FromString(TEXT("CenterlineSplineからコースを生成")))
+                    .OnClicked(FOnClicked::CreateStatic(&RebuildSelectedCourseFromCenterlineSpline)) ]
             ]
         ];
 }

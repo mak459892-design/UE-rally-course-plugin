@@ -156,13 +156,18 @@ void ARallyCourseActor::RebuildCourse()
         JunctionCollisionMeshes.Reset();
         return;
     }
-    SyncNodesFromCenterlineSpline();
     CourseData->EnsureValidIds();
     RebuildSplineFromNodes();
     RebuildRoadOnly();
     RebuildLanesOnly();
     RebuildAccessoriesOnly();
     RebuildEnvironment();
+}
+
+void ARallyCourseActor::RebuildCourseFromCenterlineSpline()
+{
+    SyncNodesFromCenterlineSpline();
+    RebuildCourse();
 }
 
 void ARallyCourseActor::SyncNodesFromCenterlineSpline()

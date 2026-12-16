@@ -196,6 +196,9 @@ public:
     UFUNCTION(CallInEditor, BlueprintCallable, Category="コース|生成", meta=(DisplayName="コースを再生成", ToolTip="道路、車線、付属物、交差点をまとめて再生成します。"))
     void RebuildCourse();
 
+    UFUNCTION(CallInEditor, BlueprintCallable, Category="コース|生成", meta=(DisplayName="CenterlineSplineから生成", ToolTip="CenterlineSplineの位置と曲げハンドルをNodeへ取り込み、その形状でコースを再生成します。"))
+    void RebuildCourseFromCenterlineSpline();
+
     UFUNCTION(CallInEditor, BlueprintCallable, Category="コース|生成", meta=(DisplayName="道路だけ再生成", ToolTip="道路本体と道路Collisionだけを再生成します。"))
     void RebuildRoadOnly();
 
