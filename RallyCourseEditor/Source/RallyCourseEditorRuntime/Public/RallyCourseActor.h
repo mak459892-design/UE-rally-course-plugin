@@ -269,6 +269,9 @@ public:
 #endif
 
 private:
+    // Detailsパネルのプロパティ変更による自動再生成では、毎回確認ダイアログを出さない。
+    // 明示的に「コースを再生成」を押した場合は通常どおり確認する。
+    bool bSkipSharpJunctionWarningForPropertyChange = false;
     bool ConfirmSharpJunctions() const;
     void SyncNodesFromCenterlineSpline();
     void UpdateAutoTangents();

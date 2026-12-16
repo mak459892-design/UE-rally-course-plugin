@@ -158,7 +158,7 @@ void ARallyCourseActor::RebuildCourse()
         return;
     }
     CourseData->EnsureValidIds();
-    if (!ConfirmSharpJunctions()) return;
+    if (!bSkipSharpJunctionWarningForPropertyChange && !ConfirmSharpJunctions()) return;
     RebuildSplineFromNodes();
     RebuildRoadOnly();
     RebuildLanesOnly();
@@ -512,7 +512,8 @@ void ARallyCourseActor::RebuildLandscapeHeightmap()
     RestorePreviousLandscapeIfTargetChanged();
     if (!TargetLandscape || !CourseData)
     {
-        UE_LOG(LogTemp, Warning, TEXT("RallyCourse: Landscape target and CourseData are required for heightmap cutting or fill."));
+        UE_LOG(LogTemp, Warning, TEXT("RallyCourse: Landscapeの掘削・盛土を実行できません。対象Landscape=%s、CourseData=%sを確認してください。"),
+            TargetLandscape ? TEXT("設定済み") : TEXT("未設定"), CourseData ? TEXT("設定済み") : TEXT("未設定"));
         return;
     }
     if (bUseLandscapeEditLayer && LandscapeEditLayerName.IsNone())
@@ -522,9 +523,17 @@ void ARallyCourseActor::RebuildLandscapeHeightmap()
     }
 
     ULandscapeInfo* LandscapeInfo = TargetLandscape->GetLandscapeInfo();
-    if (!LandscapeInfo) return;
+    if (!LandscapeInfo)
+    {
+        UE_LOG(LogTemp, Warning, TEXT("RallyCourse: 対象LandscapeからLandscapeInfoを取得できません。"));
+        return;
+    }
     FIntRect LandscapeExtent;
-    if (!LandscapeInfo->GetLandscapeExtent(LandscapeExtent)) return;
+    if (!LandscapeInfo->GetLandscapeExtent(LandscapeExtent))
+    {
+        UE_LOG(LogTemp, Warning, TEXT("RallyCourse: Landscapeの編集範囲を取得できません。"));
+        return;
+    }
 
     struct FRoadHeightSample
     {
@@ -557,7 +566,8 @@ void ARallyCourseActor::RebuildLandscapeHeightmap()
             FVector Location, Forward, Right;
             if (!GetSegmentFrame(Segment, Alpha, Location, Forward, Right)) continue;
             const FRallyRoadSettings Settings = EvaluateSettings(Segment, Alpha);
-            const FVector BankedRight = FQuat(Forward, FMath::DegreesToRadians(Settings.BankAngle)).RotateVector(Right).GetSafeNormal();
+            const float BankAngle = GetContinuousBankAngle(Segment, Alpha);
+            const FVector BankedRight = FQuat(Forward, FMath::DegreesToRadians(BankAngle)).RotateVector(Right).GetSafeNormal();
             const FVector SurfaceUp = FVector::CrossProduct(Forward, BankedRight).GetSafeNormal();
             const float HalfWidth = FMath::Max(1.0f, Settings.Width * 0.5f);
             for (int32 CrossIndex = 0; CrossIndex <= 4; ++CrossIndex)
@@ -741,7 +751,11 @@ void ARallyCourseActor::RebuildLandscapeHeightmap()
             }
         }
     }
-    if (Samples.Num() == 0 || !RoadBounds.bIsValid) return;
+    if (Samples.Num() == 0 || !RoadBounds.bIsValid)
+    {
+        UE_LOG(LogTemp, Warning, TEXT("RallyCourse: Landscape掘削・盛土用の道路サンプルがありません。CourseDataのSegmentとNodeを確認してください。"));
+        return;
+    }
 
     const FVector LandscapeScale = LandscapeTransform.GetScale3D();
     const float GridScaleX = FMath::Max(KINDA_SMALL_NUMBER, FMath::Abs(LandscapeScale.X));
@@ -762,7 +776,12 @@ void ARallyCourseActor::RebuildLandscapeHeightmap()
     const int32 MinY = FMath::Clamp(FMath::FloorToInt(MinLocal.Y), LandscapeExtent.Min.Y, LandscapeExtent.Max.Y);
     const int32 MaxX = FMath::Clamp(FMath::CeilToInt(MaxLocal.X), LandscapeExtent.Min.X, LandscapeExtent.Max.X);
     const int32 MaxY = FMath::Clamp(FMath::CeilToInt(MaxLocal.Y), LandscapeExtent.Min.Y, LandscapeExtent.Max.Y);
-    if (MinX > MaxX || MinY > MaxY) return;
+    if (MinX > MaxX || MinY > MaxY)
+    {
+        UE_LOG(LogTemp, Warning, TEXT("RallyCourse: Landscape編集範囲が無効です。RoadBounds=(%s)-(%s)、LandscapeExtent=(%d,%d)-(%d,%d)です。"),
+            *RoadBounds.Min.ToString(), *RoadBounds.Max.ToString(), LandscapeExtent.Min.X, LandscapeExtent.Min.Y, LandscapeExtent.Max.X, LandscapeExtent.Max.Y);
+        return;
+    }
 
     const int64 EditedVertexCount = static_cast<int64>(MaxX - MinX + 1) * static_cast<int64>(MaxY - MinY + 1);
     if (EditedVertexCount > FMath::Max<int32>(1, LandscapeMaxEditedVertices))
@@ -820,7 +839,7 @@ void ARallyCourseActor::RebuildLandscapeHeightmap()
 
     const int32 Width = MaxX - MinX + 1;
     const int32 Height = MaxY - MinY + 1;
-    const float InnerWidth = FMath::Max(0.0f, LandscapeCutWidth);
+    const float CutWidth = FMath::Max(0.0f, LandscapeCutWidth);
     const float BlendWidth = FMath::Max(0.0f, LandscapeBlendWidth);
     const float FillWidth = bEnableLandscapeFill ? FMath::Max(0.0f, LandscapeFillWidth) : 0.0f;
     const float FillBlendWidth = bEnableLandscapeFill ? FMath::Max(0.0f, LandscapeFillBlendWidth) : 0.0f;
@@ -932,10 +951,12 @@ void ARallyCourseActor::RebuildLandscapeHeightmap()
                     }
                 }
             }
-            const float CutStart = InnerWidth;
-            const float CutEnd = CutStart + BlendWidth;
+            // 切削幅は「道路端から切削を行う幅」です。以前はCutStartに
+            // LandscapeCutWidthを入れていたため、道路付近を切らず、幅の外側だけを
+            // 対象にする逆転した計算になっていました。
+            const float CutEnd = CutWidth;
             const float FillEnd = FillWidth + FillBlendWidth;
-            const bool bInCutRange = NearestDistance <= CutEnd;
+            const bool bInCutRange = NearestDistance <= CutEnd + BlendWidth;
             const bool bInFillRange = bEnableLandscapeFill && NearestDistance <= FillEnd;
             if (!bInCutRange && !bInFillRange) continue;
             const int32 DataIndex = X + Y * Width;
@@ -949,7 +970,7 @@ void ARallyCourseActor::RebuildLandscapeHeightmap()
             if (bInCutRange && CurrentWorldZ > TargetWorldZ)
             {
                 const float CutFalloff = BlendWidth > KINDA_SMALL_NUMBER
-                    ? FMath::SmoothStep(1.0f, 0.0f, FMath::Clamp((NearestDistance - CutStart) / BlendWidth, 0.0f, 1.0f))
+                    ? FMath::SmoothStep(1.0f, 0.0f, FMath::Clamp((NearestDistance - CutEnd) / BlendWidth, 0.0f, 1.0f))
                     : 1.0f;
                 const float CutLocalZ = (FMath::Min(CurrentWorldZ, TargetWorldZ) - BaseWorldZ) / WorldZPerLandscapeLocalZ;
                 NewLocalZ = FMath::Lerp(CurrentLocalZ, CutLocalZ, CutFalloff);
@@ -3013,6 +3034,8 @@ void ARallyCourseActor::PostEditChangeProperty(FPropertyChangedEvent& PropertyCh
     {
         RestorePreviousLandscapeIfTargetChanged();
     }
+    bSkipSharpJunctionWarningForPropertyChange = true;
     RebuildCourse();
+    bSkipSharpJunctionWarningForPropertyChange = false;
 }
 #endif
