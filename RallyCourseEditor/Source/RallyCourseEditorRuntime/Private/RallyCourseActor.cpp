@@ -1027,11 +1027,18 @@ void ARallyCourseActor::UpdateAutoTangents()
             LeaveDistanceSum = ArriveDistanceSum;
             LeaveCount = ArriveCount;
         }
-        const FVector CommonDirection = (ArriveDirectionSum + LeaveDirectionSum).GetSafeNormal();
-        const FVector SafeArriveDirection = CommonDirection.IsNearlyZero() ? ArriveDirectionSum.GetSafeNormal() : CommonDirection;
-        const FVector SafeLeaveDirection = CommonDirection.IsNearlyZero() ? LeaveDirectionSum.GetSafeNormal() : CommonDirection;
-        Node.ArriveTangent = SafeArriveDirection * FMath::Max(1.0f, (ArriveDistanceSum / ArriveCount) * 0.5f);
-        Node.LeaveTangent = SafeLeaveDirection * FMath::Max(1.0f, (LeaveDistanceSum / LeaveCount) * 0.5f);
+        const FVector ArriveDirection = ArriveDirectionSum.GetSafeNormal();
+        const FVector LeaveDirection = LeaveDirectionSum.GetSafeNormal();
+        const float DirectionDot = FMath::Clamp(FVector::DotProduct(ArriveDirection, LeaveDirection), -1.0f, 1.0f);
+        const FVector CommonDirection = (ArriveDirection + LeaveDirection).GetSafeNormal();
+        const bool bCanUseSharedDirection = !CommonDirection.IsNearlyZero() && DirectionDot > 0.0f;
+        const FVector SafeArriveDirection = bCanUseSharedDirection ? CommonDirection : ArriveDirection;
+        const FVector SafeLeaveDirection = bCanUseSharedDirection ? CommonDirection : LeaveDirection;
+        // Reduce tangent length as the turn becomes sharper. This prevents the
+        // cubic curve from overshooting into the road interior and self-crossing.
+        const float TurnTangentScale = FMath::Clamp((DirectionDot + 1.0f) * 0.5f, 0.15f, 1.0f);
+        Node.ArriveTangent = SafeArriveDirection * FMath::Max(1.0f, (ArriveDistanceSum / ArriveCount) * 0.5f * TurnTangentScale);
+        Node.LeaveTangent = SafeLeaveDirection * FMath::Max(1.0f, (LeaveDistanceSum / LeaveCount) * 0.5f * TurnTangentScale);
     }
 }
 
