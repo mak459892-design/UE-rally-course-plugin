@@ -1027,8 +1027,11 @@ void ARallyCourseActor::UpdateAutoTangents()
             LeaveDistanceSum = ArriveDistanceSum;
             LeaveCount = ArriveCount;
         }
-        Node.ArriveTangent = ArriveDirectionSum.GetSafeNormal() * FMath::Max(1.0f, (ArriveDistanceSum / ArriveCount) * 0.5f);
-        Node.LeaveTangent = LeaveDirectionSum.GetSafeNormal() * FMath::Max(1.0f, (LeaveDistanceSum / LeaveCount) * 0.5f);
+        const FVector CommonDirection = (ArriveDirectionSum + LeaveDirectionSum).GetSafeNormal();
+        const FVector SafeArriveDirection = CommonDirection.IsNearlyZero() ? ArriveDirectionSum.GetSafeNormal() : CommonDirection;
+        const FVector SafeLeaveDirection = CommonDirection.IsNearlyZero() ? LeaveDirectionSum.GetSafeNormal() : CommonDirection;
+        Node.ArriveTangent = SafeArriveDirection * FMath::Max(1.0f, (ArriveDistanceSum / ArriveCount) * 0.5f);
+        Node.LeaveTangent = SafeLeaveDirection * FMath::Max(1.0f, (LeaveDistanceSum / LeaveCount) * 0.5f);
     }
 }
 
@@ -1329,6 +1332,30 @@ FRallyRoadSettings ARallyCourseActor::EvaluateSettings(const FRallyCourseSegment
     Result.RoadType = T < 0.5f ? Before->Settings.RoadType : After->Settings.RoadType;
     Result.PhysicalMaterial = T < 0.5f ? Before->Settings.PhysicalMaterial : After->Settings.PhysicalMaterial;
     return Result;
+}
+
+float ARallyCourseActor::GetContinuousBankAngle(const FRallyCourseSegment& Segment, float Alpha) const
+{
+    const FRallyRoadSettings LocalSettings = EvaluateSettings(Segment, Alpha);
+    if (!CourseData || (Alpha > KINDA_SMALL_NUMBER && Alpha < 1.0f - KINDA_SMALL_NUMBER)) return LocalSettings.BankAngle;
+
+    const FGuid JunctionNodeId = Alpha <= KINDA_SMALL_NUMBER ? Segment.StartNodeId : Segment.EndNodeId;
+    float BankSum = 0.0f;
+    int32 BankCount = 0;
+    for (const FRallyCourseSegment& Candidate : CourseData->Segments)
+    {
+        if (Candidate.StartNodeId == JunctionNodeId)
+        {
+            BankSum += EvaluateSettings(Candidate, 0.0f).BankAngle;
+            ++BankCount;
+        }
+        if (Candidate.EndNodeId == JunctionNodeId && Candidate.StartNodeId != JunctionNodeId)
+        {
+            BankSum += EvaluateSettings(Candidate, 1.0f).BankAngle;
+            ++BankCount;
+        }
+    }
+    return BankCount > 0 ? BankSum / static_cast<float>(BankCount) : LocalSettings.BankAngle;
 }
 
 FRallyLaneSettings ARallyCourseActor::EvaluateLaneSettings(const FRallyCourseSegment& Segment, float Alpha) const
@@ -1682,7 +1709,7 @@ void ARallyCourseActor::BuildRoadMesh()
             const FRallyRoadSettings Settings = EvaluateSettings(Segment, A);
             const float HalfWidth = FMath::Max(0.0f, Settings.Width * 0.5f);
             const float Thickness = FMath::Max(0.0f, Settings.Thickness);
-            const float BankRadians = FMath::DegreesToRadians(Settings.BankAngle);
+            const float BankRadians = FMath::DegreesToRadians(GetContinuousBankAngle(Segment, A));
             const FVector BankedRight = FQuat(Forward, BankRadians).RotateVector(Right).GetSafeNormal();
             const FVector SurfaceUp = FVector::CrossProduct(Forward, BankedRight).GetSafeNormal();
 
@@ -2251,7 +2278,7 @@ void ARallyCourseActor::BuildLaneMesh()
                     const float CenterOffset = bIsEdgeLine
                         ? LineNormalized * FMath::Max(0.0f, HalfRoadWidth - EdgeInset) + LaneSettings.LateralOffset + DoubleOffset
                         : LineNormalized * HalfRoadWidth + LaneSettings.LateralOffset + DoubleOffset;
-                    const float BankRadians = FMath::DegreesToRadians(RoadSettings.BankAngle);
+                    const float BankRadians = FMath::DegreesToRadians(GetContinuousBankAngle(Segment, A));
                     const FVector BankedRight = FQuat(Forward, BankRadians).RotateVector(Right).GetSafeNormal();
                     const FVector SurfaceUp = FVector::CrossProduct(Forward, BankedRight).GetSafeNormal();
                     const float Crown = RallyCoursePrivate::CrownOffset(RoadSettings.Crown, LineNormalized, CenterOffset);

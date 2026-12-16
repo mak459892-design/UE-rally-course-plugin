@@ -288,6 +288,7 @@ private:
     bool GetSegmentFrame(const FRallyCourseSegment& Segment, float Alpha, FVector& OutLocation, FVector& OutForward, FVector& OutRight) const;
     float EstimateSegmentDistance(const FRallyCourseSegment& Segment, float Alpha) const;
     FRallyRoadSettings EvaluateSettings(const FRallyCourseSegment& Segment, float Alpha) const;
+    float GetContinuousBankAngle(const FRallyCourseSegment& Segment, float Alpha) const;
     FRallyLaneSettings EvaluateLaneSettings(const FRallyCourseSegment& Segment, float Alpha) const;
     float EvaluateLaneCount(const FRallyCourseSegment& Segment, float Alpha) const;
 };
