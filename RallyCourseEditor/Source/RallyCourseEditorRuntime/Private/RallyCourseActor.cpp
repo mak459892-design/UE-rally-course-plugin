@@ -983,6 +983,15 @@ void ARallyCourseActor::RebuildLandscapeHeightmap()
     }
     HeightmapAccessor.SetData(MinX, MinY, MaxX, MaxY, HeightData.GetData());
     HeightmapAccessor.Flush();
+    // HeightmapAccessorはデータを書き換えるだけで、Editor viewportのLandscape
+    // コンポーネントが直ちに再描画されない場合があります。保存操作を待たずに
+    // 掘削結果を表示するため、LandscapeのComponent登録とRenderStateを更新します。
+    TargetLandscape->MarkComponentsRenderStateDirty();
+    TargetLandscape->ReregisterAllComponents();
+    if (GEditor)
+    {
+        GEditor->RedrawLevelEditingViewports();
+    }
     LandscapeCutAppliedHeightData = HeightData;
     TargetLandscape->MarkPackageDirty();
 #else
