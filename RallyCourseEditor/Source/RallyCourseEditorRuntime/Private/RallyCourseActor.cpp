@@ -1086,7 +1086,14 @@ void ARallyCourseActor::RebuildLandscapeHeightmap()
     TexturePatch->SetUnscaledCoverage(FVector2D(
         static_cast<float>(Width) * GridScaleX,
         static_cast<float>(Height) * GridScaleY));
-    TexturePatch->AssignToLandscape(TargetLandscape, LandscapeEditLayerName);
+    const bool bPatchAssigned = TexturePatch->AssignToLandscape(TargetLandscape, LandscapeEditLayerName);
+    if (!bPatchAssigned)
+    {
+        UE_LOG(LogTemp, Error, TEXT("RallyCourse: Landscape Texture PatchのLandscape割り当てに失敗しました。Landscape=%s、EditLayer=%s"),
+            *TargetLandscape->GetName(), *LandscapeEditLayerName.ToString());
+        return;
+    }
+    TexturePatch->FixBindings();
     TexturePatch->SetHeightSourceMode(ELandscapeTexturePatchSourceMode::TextureAsset);
     TexturePatch->SetHeightTextureAsset(LandscapeRoadPatchTexture);
     TexturePatch->SetHeightEncodingMode(ELandscapeTextureHeightPatchEncoding::NativePackedHeight);
@@ -1095,14 +1102,7 @@ void ARallyCourseActor::RebuildLandscapeHeightmap()
     TexturePatch->SetBlendMode(ELandscapeTexturePatchBlendMode::AlphaBlend);
     TexturePatch->Modify();
     TexturePatch->RequestLandscapeUpdate(true);
-    // Patchの内部レイヤーを選択状態のままにせず、通常のRallyCourseレイヤーを
-    // Landscape編集レイヤーへ戻す。これにより道路・擁壁以外は通常どおり
-    // Sculpt/Editできる。
-    if (RallyCourseEditLayer)
-    {
-        TargetLandscape->SetEditingLayer(RallyCourseEditLayer->GetGuid());
-    }
-    UE_LOG(LogTemp, Display, TEXT("RallyCourse: Landscape Texture Patch適用。Patch=%s、PatchLayerGUID=%s、CanAffect=%s、AffectsHeightmap=%s、通常編集Layer=%s、Texture=%dx%d、Coverage=(%.1f,%.1f)、範囲=(%d,%d)-(%d,%d)"),
+    UE_LOG(LogTemp, Display, TEXT("RallyCourse: Landscape Texture Patch適用要求。Patch=%s、Assigned=true、PatchLayerGUID=%s、CanAffect=%s、AffectsHeightmap=%s、通常編集Layer=%s、Texture=%dx%d、Coverage=(%.1f,%.1f)、範囲=(%d,%d)-(%d,%d)"),
         *TexturePatch->GetName(), *TexturePatch->GetEditLayerGuid().ToString(),
         TexturePatch->CanAffectLandscape() ? TEXT("true") : TEXT("false"),
         TexturePatch->AffectsHeightmap() ? TEXT("true") : TEXT("false"),
