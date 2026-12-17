@@ -7,6 +7,7 @@
 #include "PCGGraph.h"
 #if WITH_EDITOR
 #include "Landscape.h"
+#include "LandscapeComponent.h"
 #include "LandscapeInfo.h"
 #include "LandscapeEdit.h"
 #include "ScopedTransaction.h"
@@ -987,6 +988,16 @@ void ARallyCourseActor::RebuildLandscapeHeightmap()
     // Heightmap変更をLandscape自身へEditor編集として通知します。単なるRenderState
     // 更新だけでは、Edit Layerを持つLandscapeの合成キャッシュが更新されません。
     TargetLandscape->PostEditChange();
+    // Actor全体の再登録だけでは、遠距離LODやLandscapeモード用のコンポーネント
+    // キャッシュが古いまま残る場合があります。各コンポーネントへHeightmap更新を
+    // 要求し、近距離・遠距離・Collisionの全経路を更新します。
+    for (ULandscapeComponent* LandscapeComponent : TargetLandscape->LandscapeComponents)
+    {
+        if (!LandscapeComponent) continue;
+        LandscapeComponent->RequestHeightmapUpdate(true, true, true);
+        LandscapeComponent->RequestEditingClientUpdate(true);
+        LandscapeComponent->MarkRenderStateDirty();
+    }
     // HeightmapAccessorはデータを書き換えるだけで、Editor viewportのLandscape
     // コンポーネントが直ちに再描画されない場合があります。保存操作を待たずに
     // 掘削結果を表示するため、LandscapeのComponent登録とRenderStateを更新します。
