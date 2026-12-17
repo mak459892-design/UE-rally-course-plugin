@@ -852,11 +852,11 @@ void ARallyCourseActor::RebuildLandscapeHeightmap()
         *TargetLandscape->GetName(), *TargetLandscape->GetPathName(),
         bWriteToRallyCourseEditLayer ? TEXT("true") : TEXT("false"), *LandscapeEditLayerName.ToString());
     {
-        // SetHeightDataの変更確定（インターフェース破棄）を、Landscapeの
-        // レイヤー合成・派生テクスチャ更新より先に完了させる。編集インターフェースを
-        // 生存させたままForceUpdateLayersContent()を呼ぶと、合成処理が古いデータを
-        // 参照し、近距離・遠距離LOD・Landscapeモード間で表示が食い違うことがある。
-        FLandscapeEditDataInterface LandscapeEdit(LandscapeInfo, true);
+        // SetHeightData経路ではなく、UEのLandscape Editorが使用する
+        // FHeightmapAccessor経路で実Heightmapへ直接書き込みます。
+        // Accessor::Flush()を明示的に呼び、ComponentのHeightmap・Bounds・変更通知を
+        // 先に確定してから、Landscapeレイヤー合成とRenderState更新を実行します。
+        FHeightmapAccessor<false> LandscapeHeightmapAccessor(LandscapeInfo, nullptr);
         if (bWriteToRallyCourseEditLayer)
         {
             ULandscapeEditLayerBase* EditLayer = RallyCourseEditLayer;
@@ -870,9 +870,9 @@ void ARallyCourseActor::RebuildLandscapeHeightmap()
                 UE_LOG(LogTemp, Error, TEXT("RallyCourse: 指定Landscape Edit Layerがロック中または非表示のため、書き込みを中止しました。"));
                 return;
             }
-            LandscapeEdit.SetEditLayer(EditLayer->GetGuid());
+            LandscapeHeightmapAccessor.SetEditLayer(EditLayer->GetGuid());
         }
-        LandscapeEdit.GetHeightDataFast(MinX, MinY, MaxX, MaxY, HeightData.GetData(), Width, nullptr, nullptr);
+        LandscapeHeightmapAccessor.GetDataFast(MinX, MinY, MaxX, MaxY, HeightData.GetData());
     int32 ModifiedVertexCount = 0;
     float HighestCurrentWorldZ = -TNumericLimits<float>::Max();
     float LowestTargetWorldZ = TNumericLimits<float>::Max();
@@ -1030,14 +1030,12 @@ void ARallyCourseActor::RebuildLandscapeHeightmap()
         UE_LOG(LogTemp, Warning, TEXT("RallyCourse: Landscapeの高さが1頂点も変化しませんでした。Output Logの現在地形Zと目標Z、対象Landscape、選択中のEdit Layerを確認してください。"));
         return;
     }
-        LandscapeEdit.SetHeightData(
-            MinX, MinY, MaxX, MaxY, HeightData.GetData(), Width,
-            true, nullptr, nullptr, nullptr,
-            false, nullptr, nullptr,
-            true, true, true);
+        LandscapeHeightmapAccessor.SetData(
+            MinX, MinY, MaxX, MaxY, HeightData.GetData(), ELandscapeLayerPaintingRestriction::None);
+        LandscapeHeightmapAccessor.Flush();
     }
-    // SetHeightDataで対象レイヤーへ書き込んだ後、Landscapeのレイヤー合成結果と
-    // 各Componentの派生テクスチャを正式APIで更新します。これを行わないと、
+    // FHeightmapAccessor::Flush()で直接Heightmapを書き込んだ後、Landscapeのレイヤー
+    // 合成結果と各Componentの派生テクスチャを正式APIで更新します。これを行わないと、
     // 近距離だけ新しいHeightmap、遠距離LODやLandscapeモードでは古い合成結果が
     // 表示されることがあります。
     TargetLandscape->ForceUpdateLayersContent();
