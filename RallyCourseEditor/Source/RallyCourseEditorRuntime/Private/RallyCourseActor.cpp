@@ -852,10 +852,6 @@ void ARallyCourseActor::RebuildLandscapeHeightmap()
     const float FillBlendWidth = bEnableLandscapeFill ? FMath::Max(0.0f, LandscapeFillBlendWidth) : 0.0f;
     TArray<uint16> HeightData;
     HeightData.SetNumUninitialized(Width * Height);
-    // Minブレンドで「変更しない」画素に使う中立値。道路・擁壁境界で
-    // 実際に下げた画素だけをPatchへ渡し、それ以外のLandscape編集を妨げない。
-    TArray<uint16> PatchHeightData;
-    PatchHeightData.Init(65535, Width * Height);
     UE_LOG(LogTemp, Display, TEXT("RallyCourse: Landscape編集対象=%s (%s)、Edit Layer使用=%s、Layer名=%s"),
         *TargetLandscape->GetName(), *TargetLandscape->GetPathName(),
         bWriteToRallyCourseEditLayer ? TEXT("true") : TEXT("false"), *LandscapeEditLayerName.ToString());
@@ -882,7 +878,6 @@ void ARallyCourseActor::RebuildLandscapeHeightmap()
         }
         LandscapeHeightmapAccessor.GetDataFast(MinX, MinY, MaxX, MaxY, HeightData.GetData());
     int32 ModifiedVertexCount = 0;
-    int32 PatchModifiedVertexCount = 0;
     float HighestCurrentWorldZ = -TNumericLimits<float>::Max();
     float LowestTargetWorldZ = TNumericLimits<float>::Max();
     LandscapeCutBaselineLandscape = TargetLandscape;
@@ -1029,19 +1024,14 @@ void ARallyCourseActor::RebuildLandscapeHeightmap()
             const uint16 OldHeight = HeightData[DataIndex];
             const uint16 NewHeight = static_cast<uint16>(FMath::Clamp(FMath::RoundToInt(32768.0f + NewLocalZ * 128.0f), 0, 65535));
             if (NewHeight != OldHeight) ++ModifiedVertexCount;
-            if (NewHeight < OldHeight)
-            {
-                PatchHeightData[DataIndex] = NewHeight;
-                ++PatchModifiedVertexCount;
-            }
             HeightData[DataIndex] = NewHeight;
         }
     }
     UE_LOG(LogTemp, Display, TEXT("RallyCourse: Landscape掘削判定。編集範囲=%dx%d、変更頂点数=%d、現在地形最大Z=%.2f、目標地形最小Z=%.2f、道路切削深さ=%.2f"),
         Width, Height, ModifiedVertexCount, HighestCurrentWorldZ, LowestTargetWorldZ, LandscapeRoadCutDepth);
-    if (PatchModifiedVertexCount == 0)
+    if (ModifiedVertexCount == 0)
     {
-        UE_LOG(LogTemp, Warning, TEXT("RallyCourse: 道路・擁壁の切削対象がありません。盛土のみの変更は現在の切削Patchには適用しません。"));
+        UE_LOG(LogTemp, Warning, TEXT("RallyCourse: Landscapeの高さが1頂点も変化しませんでした。Output Logの現在地形Zと目標Z、対象Landscape、選択中のEdit Layerを確認してください。"));
         return;
     }
         // ここから先は直接HeightmapへSetDataしない。G16 Texture AssetをLandscape
@@ -1073,7 +1063,7 @@ void ARallyCourseActor::RebuildLandscapeHeightmap()
     {
         FTexture2DMipMap& Mip = LandscapeRoadPatchTexture->GetPlatformData()->Mips[0];
         void* TextureData = Mip.BulkData.Lock(LOCK_READ_WRITE);
-        FMemory::Memcpy(TextureData, PatchHeightData.GetData(), PatchHeightData.Num() * sizeof(uint16));
+        FMemory::Memcpy(TextureData, HeightData.GetData(), HeightData.Num() * sizeof(uint16));
         Mip.BulkData.Unlock();
     }
     LandscapeRoadPatchTexture->UpdateResource();
@@ -1100,10 +1090,9 @@ void ARallyCourseActor::RebuildLandscapeHeightmap()
     TexturePatch->SetHeightSourceMode(ELandscapeTexturePatchSourceMode::TextureAsset);
     TexturePatch->SetHeightTextureAsset(LandscapeRoadPatchTexture);
     TexturePatch->SetHeightEncodingMode(ELandscapeTextureHeightPatchEncoding::NativePackedHeight);
-    // AlphaBlendで矩形全体を占有すると、道路から離れたLandscapeまで
-    // Patch編集レイヤーの対象になります。Min + 65535の中立値により、
-    // 道路および擁壁境界で実際に切削した画素だけを適用します。
-    TexturePatch->SetBlendMode(ELandscapeTexturePatchBlendMode::Min);
+    // UE5.9実機で掘削が確認できている経路。Textureは現在のLandscapeを
+    // 基準に道路・擁壁境界の切削結果を含むため、AlphaBlendで適用する。
+    TexturePatch->SetBlendMode(ELandscapeTexturePatchBlendMode::AlphaBlend);
     TexturePatch->Modify();
     TexturePatch->RequestLandscapeUpdate(true);
     // Patchの内部レイヤーを選択状態のままにせず、通常のRallyCourseレイヤーを
@@ -1113,8 +1102,12 @@ void ARallyCourseActor::RebuildLandscapeHeightmap()
     {
         TargetLandscape->SetEditingLayer(RallyCourseEditLayer->GetGuid());
     }
-    UE_LOG(LogTemp, Display, TEXT("RallyCourse: Landscape Texture Patch適用。Patch=%s、Layer=%s、Texture=%dx%d、Coverage=(%.1f,%.1f)、範囲=(%d,%d)-(%d,%d)"),
-        *TexturePatch->GetName(), *LandscapeEditLayerName.ToString(), Width, Height,
+    UE_LOG(LogTemp, Display, TEXT("RallyCourse: Landscape Texture Patch適用。Patch=%s、PatchLayerGUID=%s、CanAffect=%s、AffectsHeightmap=%s、通常編集Layer=%s、Texture=%dx%d、Coverage=(%.1f,%.1f)、範囲=(%d,%d)-(%d,%d)"),
+        *TexturePatch->GetName(), *TexturePatch->GetEditLayerGuid().ToString(),
+        TexturePatch->CanAffectLandscape() ? TEXT("true") : TEXT("false"),
+        TexturePatch->AffectsHeightmap() ? TEXT("true") : TEXT("false"),
+        RallyCourseEditLayer ? *RallyCourseEditLayer->GetLayerName().ToString() : TEXT("未設定"),
+        Width, Height,
         static_cast<float>(Width) * GridScaleX, static_cast<float>(Height) * GridScaleY,
         MinX, MinY, MaxX, MaxY);
     if (GEditor)
