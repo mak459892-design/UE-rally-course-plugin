@@ -17,6 +17,7 @@ class UStaticMesh;
 class UPCGGraph;
 class UPCGComponent;
 class ALandscape;
+class UTexture2D;
 
 USTRUCT(BlueprintType)
 struct RALLYCOURSEEDITORRUNTIME_API FRallyGeologyLayer
@@ -142,6 +143,12 @@ public:
 
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Course|OpenWorld|Landscape|Edit Layers", meta=(DisplayName="Landscape Edit Layer名", ToolTip="使用する既存Landscape Edit Layerの名前です。"))
     FName LandscapeEditLayerName = TEXT("RallyCourse");
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Course|OpenWorld|Landscape|Edit Layers", meta=(DisplayName="Landscape Patchコンポーネント", ToolTip="道路地形をLandscape Patchの編集レイヤーへ適用する内部コンポーネントです。"))
+    TObjectPtr<UActorComponent> LandscapeRoadPatchComponent;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Course|OpenWorld|Landscape|Edit Layers", meta=(DisplayName="Landscape Patch高さTexture", ToolTip="Landscape Patchへ入力するG16高さTextureです。"))
+    TObjectPtr<UTexture2D> LandscapeRoadPatchTexture;
 
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Course|OpenWorld|Landscape|Backup", meta=(DisplayName="Heightmapを自動バックアップ", ToolTip="編集前のHeightmapをSavedフォルダへ保存します。"))
     bool bAutomaticallyBackupLandscapeHeightmap = true;

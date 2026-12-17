@@ -217,3 +217,27 @@ Editorビルド時にはRuntimeモジュールのEditor依存関係へ`Landscape
 - [Epic: ALandscapeBlueprintBrushBase API](https://dev.epicgames.com/documentation/en-us/unreal-engine/API/Editor/LandscapeEditor/ALandscapeBlueprintBrushBase)
 - [Epic: Landscape Splines](https://dev.epicgames.com/documentation/en-us/unreal-engine/landscape-splines-in-unreal-engine)
 - [Epic: FHeightmapAccessor API](https://dev.epicgames.com/documentation/en-us/unreal-engine/API/Runtime/Landscape/FHeightmapAccessor?lang=en-US)
+
+
+## 実装に使用するUE5.9 Patch API
+
+UE5.9公式APIで次の列挙値と関数を確認した。
+
+- `ELandscapeTexturePatchSourceMode::TextureAsset`
+- `ELandscapeTexturePatchBlendMode::Min`
+- `ELandscapeTexturePatchBlendMode::Max`
+- `ELandscapeTexturePatchBlendMode::AlphaBlend`
+- `ULandscapePatchComponent::AssignToLandscape(ALandscape*, FName)`
+- `ULandscapePatchComponent::RequestLandscapeUpdate(bool)`
+- `ULandscapeTexturePatch::SetHeightSourceMode(...)`
+- `ULandscapeTexturePatch::SetHeightTextureAsset(UTexture*)`
+- `ULandscapeTexturePatch::SetHeightEncodingMode(...)`
+- `ULandscapeTexturePatch::SetUnscaledCoverage(FVector2D)`
+- `ULandscapeTexturePatch::SetBlendMode(...)`
+
+出典：
+
+- [ULandscapeTexturePatch API](https://dev.epicgames.com/documentation/en-us/unreal-engine/API/Plugins/LandscapePatch/ULandscapeTexturePatch?lang=en-US)
+- [ULandscapePatchComponent API](https://dev.epicgames.com/documentation/en-us/unreal-engine/API/Plugins/LandscapePatch/ULandscapePatchComponent?lang=en-US)
+- [ELandscapeTexturePatchSourceMode API](https://dev.epicgames.com/documentation/en-us/unreal-engine/API/Plugins/LandscapePatch/ELandscapeTexturePatchSourceMode?lang=en-US)
+- [ELandscapeTexturePatchBlendMode API](https://dev.epicgames.com/documentation/en-us/unreal-engine/API/Plugins/LandscapePatch/ELandscapeTexturePatchBlendMode?lang=en-US)

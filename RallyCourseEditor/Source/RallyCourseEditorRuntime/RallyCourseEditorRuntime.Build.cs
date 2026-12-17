@@ -17,6 +17,7 @@ public class RallyCourseEditorRuntime : ModuleRules
             PrivateDependencyModuleNames.Add("AssetRegistry");
             PrivateDependencyModuleNames.Add("AssetTools");
             PrivateDependencyModuleNames.Add("DesktopPlatform");
+            PrivateDependencyModuleNames.Add("LandscapePatch");
         }
     }
 }

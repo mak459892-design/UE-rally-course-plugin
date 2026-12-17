@@ -7,6 +7,8 @@
 #include "PCGGraph.h"
 #if WITH_EDITOR
 #include "Landscape.h"
+#include "LandscapePatchComponent.h"
+#include "LandscapeTexturePatch.h"
 #include "LandscapeComponent.h"
 #include "LandscapeEditLayer.h"
 #include "LandscapeInfo.h"
@@ -14,6 +16,7 @@
 #include "ScopedTransaction.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
+#include "Misc/PackageName.h"
 #include "Misc/MessageDialog.h"
 #include "Serialization/BufferArchive.h"
 #include "AssetRegistry/AssetRegistryModule.h"
@@ -21,6 +24,7 @@
 #include "DesktopPlatformModule.h"
 #include "IDesktopPlatform.h"
 #include "Editor.h"
+#include "Engine/Texture2D.h"
 #endif
 
 namespace RallyCoursePrivate
@@ -1030,35 +1034,69 @@ void ARallyCourseActor::RebuildLandscapeHeightmap()
         UE_LOG(LogTemp, Warning, TEXT("RallyCourse: Landscapeの高さが1頂点も変化しませんでした。Output Logの現在地形Zと目標Z、対象Landscape、選択中のEdit Layerを確認してください。"));
         return;
     }
-        LandscapeHeightmapAccessor.SetData(
-            MinX, MinY, MaxX, MaxY, HeightData.GetData(), ELandscapeLayerPaintingRestriction::None);
-        LandscapeHeightmapAccessor.Flush();
+        // ここから先は直接HeightmapへSetDataしない。G16 Texture AssetをLandscape
+        // Patchへ渡し、LandscapeのPatch Edit Layer合成経路で表示・LOD・保存を更新する。
     }
-    // FHeightmapAccessor::Flush()で直接Heightmapを書き込んだ後、Landscapeのレイヤー
-    // 合成結果と各Componentの派生テクスチャを正式APIで更新します。これを行わないと、
-    // 近距離だけ新しいHeightmap、遠距離LODやLandscapeモードでは古い合成結果が
-    // 表示されることがあります。
-    TargetLandscape->ForceUpdateLayersContent();
-    LandscapeInfo->ForceLayersFullUpdate();
-    // Landscapeモードへ切り替えた際にEdit Layerの合成結果で元へ戻らないよう、
-    // Heightmap変更をLandscape自身へEditor編集として通知します。単なるRenderState
-    // 更新だけでは、Edit Layerを持つLandscapeの合成キャッシュが更新されません。
-    TargetLandscape->PostEditChange();
-    // Actor全体の再登録だけでは、遠距離LODやLandscapeモード用のコンポーネント
-    // キャッシュが古いまま残る場合があります。各コンポーネントへHeightmap更新を
-    // 要求し、近距離・遠距離・Collisionの全経路を更新します。
-    for (ULandscapeComponent* LandscapeComponent : TargetLandscape->LandscapeComponents)
+    if (!LandscapeRoadPatchTexture || LandscapeRoadPatchTexture->GetSizeX() != Width || LandscapeRoadPatchTexture->GetSizeY() != Height)
     {
-        if (!LandscapeComponent) continue;
-        LandscapeComponent->RequestHeightmapUpdate(true, true, true);
-        LandscapeComponent->RequestEditingClientUpdate(true);
-        LandscapeComponent->MarkRenderStateDirty();
+        LandscapeRoadPatchTexture = UTexture2D::CreateTransient(Width, Height, PF_G16);
+        if (!LandscapeRoadPatchTexture)
+        {
+            UE_LOG(LogTemp, Error, TEXT("RallyCourse: Landscape Patch用G16 Textureの作成に失敗しました。"));
+            return;
+        }
+        LandscapeRoadPatchTexture->MipGenSettings = TMGS_NoMipmaps;
+        LandscapeRoadPatchTexture->CompressionSettings = TC_Grayscale;
+        LandscapeRoadPatchTexture->SRGB = false;
+        const FString PackageName = FString::Printf(TEXT("/Game/RallyCourse/LandscapePatches/%s_HeightPatch"), *GetName());
+        UPackage* TexturePackage = CreatePackage(*PackageName);
+        if (TexturePackage)
+        {
+            const FString AssetName = FPackageName::GetShortFName(*PackageName).ToString();
+            LandscapeRoadPatchTexture->Rename(*AssetName, TexturePackage, REN_DontCreateRedirectors);
+            LandscapeRoadPatchTexture->SetFlags(RF_Public | RF_Standalone | RF_Transactional);
+            FAssetRegistryModule::AssetCreated(LandscapeRoadPatchTexture);
+            TexturePackage->MarkPackageDirty();
+            UE_LOG(LogTemp, Display, TEXT("RallyCourse: Landscape Patch Texture Assetを作成しました: %s"), *LandscapeRoadPatchTexture->GetPathName());
+        }
     }
-    // HeightmapAccessorはデータを書き換えるだけで、Editor viewportのLandscape
-    // コンポーネントが直ちに再描画されない場合があります。保存操作を待たずに
-    // 掘削結果を表示するため、LandscapeのComponent登録とRenderStateを更新します。
-    TargetLandscape->MarkComponentsRenderStateDirty();
-    TargetLandscape->ReregisterAllComponents();
+    {
+        FTexture2DMipMap& Mip = LandscapeRoadPatchTexture->GetPlatformData()->Mips[0];
+        void* TextureData = Mip.BulkData.Lock(LOCK_READ_WRITE);
+        FMemory::Memcpy(TextureData, HeightData.GetData(), HeightData.Num() * sizeof(uint16));
+        Mip.BulkData.Unlock();
+    }
+    LandscapeRoadPatchTexture->UpdateResource();
+
+    ULandscapeTexturePatch* TexturePatch = Cast<ULandscapeTexturePatch>(LandscapeRoadPatchComponent);
+    if (!TexturePatch)
+    {
+        TexturePatch = NewObject<ULandscapeTexturePatch>(this, TEXT("RallyCourseLandscapeTexturePatch"), RF_Transactional);
+        LandscapeRoadPatchComponent = TexturePatch;
+        TexturePatch->CreationMethod = EComponentCreationMethod::Instance;
+        AddInstanceComponent(TexturePatch);
+        TexturePatch->SetupAttachment(Root);
+        TexturePatch->RegisterComponent();
+    }
+    const FVector PatchCenterLocal(
+        (static_cast<float>(MinX) + static_cast<float>(MaxX)) * 0.5f,
+        (static_cast<float>(MinY) + static_cast<float>(MaxY)) * 0.5f,
+        0.0f);
+    TexturePatch->SetWorldLocation(LandscapeTransform.TransformPosition(PatchCenterLocal));
+    TexturePatch->SetUnscaledCoverage(FVector2D(
+        static_cast<float>(Width) * GridScaleX,
+        static_cast<float>(Height) * GridScaleY));
+    TexturePatch->AssignToLandscape(TargetLandscape, LandscapeEditLayerName);
+    TexturePatch->SetHeightSourceMode(ELandscapeTexturePatchSourceMode::TextureAsset);
+    TexturePatch->SetHeightTextureAsset(LandscapeRoadPatchTexture);
+    TexturePatch->SetHeightEncodingMode(ELandscapeTextureHeightPatchEncoding::NativePackedHeight);
+    TexturePatch->SetBlendMode(ELandscapeTexturePatchBlendMode::AlphaBlend);
+    TexturePatch->Modify();
+    TexturePatch->RequestLandscapeUpdate(true);
+    UE_LOG(LogTemp, Display, TEXT("RallyCourse: Landscape Texture Patch適用。Patch=%s、Layer=%s、Texture=%dx%d、Coverage=(%.1f,%.1f)、範囲=(%d,%d)-(%d,%d)"),
+        *TexturePatch->GetName(), *LandscapeEditLayerName.ToString(), Width, Height,
+        static_cast<float>(Width) * GridScaleX, static_cast<float>(Height) * GridScaleY,
+        MinX, MinY, MaxX, MaxY);
     if (GEditor)
     {
         GEditor->RedrawLevelEditingViewports();
