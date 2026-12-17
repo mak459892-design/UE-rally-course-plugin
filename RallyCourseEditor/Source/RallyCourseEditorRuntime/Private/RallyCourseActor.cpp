@@ -524,17 +524,32 @@ void ARallyCourseActor::RebuildLandscapeHeightmap()
         UE_LOG(LogTemp, Warning, TEXT("RallyCourse: LandscapeEditLayerName is empty."));
         return;
     }
-    if (bUseLandscapeEditLayer)
+    // LandscapeにEdit Layerがある場合、合成結果を直接書き換えてはいけません。
+    // 直接Heightmapを書き換えてからForceUpdateLayersContent()を呼ぶと、レイヤー合成時に
+    // 元のレイヤーデータで上書きされ、近距離だけ変化して遠距離・Landscapeモードで
+    // 元へ戻る症状になります。RallyCourse専用レイヤーを必ず編集対象にします。
+    ULandscapeEditLayerBase* RallyCourseEditLayer = TargetLandscape->GetEditLayer(LandscapeEditLayerName);
+    if (!RallyCourseEditLayer)
     {
-        if (ULandscapeEditLayerBase* EditLayer = TargetLandscape->GetEditLayer(LandscapeEditLayerName))
+        RallyCourseEditLayer = TargetLandscape->CreateEditLayer_Script(
+            LandscapeEditLayerName, ULandscapeEditLayerBase::StaticClass());
+        if (RallyCourseEditLayer)
         {
-            UE_LOG(LogTemp, Display, TEXT("RallyCourse: Landscape Edit Layer '%s' に正式なLandscape編集APIで書き込みます。"), *LandscapeEditLayerName.ToString());
+            TargetLandscape->Modify();
+            TargetLandscape->MarkPackageDirty();
+            UE_LOG(LogTemp, Display, TEXT("RallyCourse: Landscape Edit Layer '%s' をUE5.9正式APIで自動作成しました。"), *LandscapeEditLayerName.ToString());
         }
-        else
-        {
-            UE_LOG(LogTemp, Warning, TEXT("RallyCourse: 指定されたLandscape Edit Layer '%s' が存在しません。処理を中止します。"), *LandscapeEditLayerName.ToString());
-            return;
-        }
+    }
+    const bool bWriteToRallyCourseEditLayer = RallyCourseEditLayer != nullptr;
+    if (bUseLandscapeEditLayer && !bWriteToRallyCourseEditLayer)
+    {
+        UE_LOG(LogTemp, Warning, TEXT("RallyCourse: 指定されたLandscape Edit Layer '%s'を作成または取得できないため、処理を中止します。"), *LandscapeEditLayerName.ToString());
+        return;
+    }
+    if (bWriteToRallyCourseEditLayer)
+    {
+        TargetLandscape->SetEditingLayer(RallyCourseEditLayer->GetGuid());
+        UE_LOG(LogTemp, Display, TEXT("RallyCourse: Landscape Edit Layer '%s' に正式なLandscape編集APIで書き込みます。"), *LandscapeEditLayerName.ToString());
     }
 
     ULandscapeInfo* LandscapeInfo = TargetLandscape->GetLandscapeInfo();
@@ -833,18 +848,18 @@ void ARallyCourseActor::RebuildLandscapeHeightmap()
     const float FillBlendWidth = bEnableLandscapeFill ? FMath::Max(0.0f, LandscapeFillBlendWidth) : 0.0f;
     TArray<uint16> HeightData;
     HeightData.SetNumUninitialized(Width * Height);
-    UE_LOG(LogTemp, Display, TEXT("RallyCourse: Landscape編集対象=%s (%s)、Edit Layer指定=%s、Layer名=%s"),
+    UE_LOG(LogTemp, Display, TEXT("RallyCourse: Landscape編集対象=%s (%s)、Edit Layer使用=%s、Layer名=%s"),
         *TargetLandscape->GetName(), *TargetLandscape->GetPathName(),
-        bUseLandscapeEditLayer ? TEXT("true") : TEXT("false"), *LandscapeEditLayerName.ToString());
+        bWriteToRallyCourseEditLayer ? TEXT("true") : TEXT("false"), *LandscapeEditLayerName.ToString());
     {
         // SetHeightDataの変更確定（インターフェース破棄）を、Landscapeの
         // レイヤー合成・派生テクスチャ更新より先に完了させる。編集インターフェースを
         // 生存させたままForceUpdateLayersContent()を呼ぶと、合成処理が古いデータを
         // 参照し、近距離・遠距離LOD・Landscapeモード間で表示が食い違うことがある。
         FLandscapeEditDataInterface LandscapeEdit(LandscapeInfo, true);
-        if (bUseLandscapeEditLayer)
+        if (bWriteToRallyCourseEditLayer)
         {
-            ULandscapeEditLayerBase* EditLayer = TargetLandscape->GetEditLayer(LandscapeEditLayerName);
+            ULandscapeEditLayerBase* EditLayer = RallyCourseEditLayer;
             if (!EditLayer) return;
             UE_LOG(LogTemp, Display, TEXT("RallyCourse: Landscape書き込みEdit Layer=%s、GUID=%s、Locked=%s、Visible=%s"),
                 *EditLayer->GetLayerName().ToString(), *EditLayer->GetGuid().ToString(),
