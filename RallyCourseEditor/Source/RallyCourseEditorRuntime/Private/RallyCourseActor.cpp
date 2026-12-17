@@ -1002,6 +1002,12 @@ void ARallyCourseActor::RebuildLandscapeHeightmap()
         true, nullptr, nullptr, nullptr,
         false, nullptr, nullptr,
         true, true, true);
+    // SetHeightDataで対象レイヤーへ書き込んだ後、Landscapeのレイヤー合成結果と
+    // 各Componentの派生テクスチャを正式APIで更新します。これを行わないと、
+    // 近距離だけ新しいHeightmap、遠距離LODやLandscapeモードでは古い合成結果が
+    // 表示されることがあります。
+    TargetLandscape->ForceUpdateLayersContent();
+    LandscapeInfo->ForceLayersFullUpdate();
     // Landscapeモードへ切り替えた際にEdit Layerの合成結果で元へ戻らないよう、
     // Heightmap変更をLandscape自身へEditor編集として通知します。単なるRenderState
     // 更新だけでは、Edit Layerを持つLandscapeの合成キャッシュが更新されません。
