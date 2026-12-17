@@ -8,6 +8,7 @@
 #if WITH_EDITOR
 #include "Landscape.h"
 #include "LandscapeComponent.h"
+#include "LandscapeEditLayer.h"
 #include "LandscapeInfo.h"
 #include "LandscapeEdit.h"
 #include "ScopedTransaction.h"
@@ -524,7 +525,15 @@ void ARallyCourseActor::RebuildLandscapeHeightmap()
     }
     if (bUseLandscapeEditLayer)
     {
-        UE_LOG(LogTemp, Warning, TEXT("RallyCourse: Landscape Edit Layer名 '%s' は現在のHeightmapAccessorの書き込み先を切り替えません。Landscapeでこのレイヤーを選択してから実行してください。"), *LandscapeEditLayerName.ToString());
+        if (ULandscapeEditLayerBase* EditLayer = TargetLandscape->GetEditLayer(LandscapeEditLayerName))
+        {
+            UE_LOG(LogTemp, Display, TEXT("RallyCourse: Landscape Edit Layer '%s' に正式なLandscape編集APIで書き込みます。"), *LandscapeEditLayerName.ToString());
+        }
+        else
+        {
+            UE_LOG(LogTemp, Warning, TEXT("RallyCourse: 指定されたLandscape Edit Layer '%s' が存在しません。処理を中止します。"), *LandscapeEditLayerName.ToString());
+            return;
+        }
     }
 
     ULandscapeInfo* LandscapeInfo = TargetLandscape->GetLandscapeInfo();
@@ -823,8 +832,14 @@ void ARallyCourseActor::RebuildLandscapeHeightmap()
     const float FillBlendWidth = bEnableLandscapeFill ? FMath::Max(0.0f, LandscapeFillBlendWidth) : 0.0f;
     TArray<uint16> HeightData;
     HeightData.SetNumUninitialized(Width * Height);
-    FHeightmapAccessor<false> HeightmapAccessor(LandscapeInfo);
-    HeightmapAccessor.GetDataFast(MinX, MinY, MaxX, MaxY, HeightData.GetData());
+    FLandscapeEditDataInterface LandscapeEdit(LandscapeInfo, true);
+    if (bUseLandscapeEditLayer)
+    {
+        ULandscapeEditLayerBase* EditLayer = TargetLandscape->GetEditLayer(LandscapeEditLayerName);
+        if (!EditLayer) return;
+        LandscapeEdit.SetEditLayer(EditLayer->GetGuid());
+    }
+    LandscapeEdit.GetHeightDataFast(MinX, MinY, MaxX, MaxY, HeightData.GetData(), Width, nullptr, nullptr);
     int32 ModifiedVertexCount = 0;
     float HighestCurrentWorldZ = -TNumericLimits<float>::Max();
     float LowestTargetWorldZ = TNumericLimits<float>::Max();
@@ -982,8 +997,11 @@ void ARallyCourseActor::RebuildLandscapeHeightmap()
         UE_LOG(LogTemp, Warning, TEXT("RallyCourse: Landscapeの高さが1頂点も変化しませんでした。Output Logの現在地形Zと目標Z、対象Landscape、選択中のEdit Layerを確認してください。"));
         return;
     }
-    HeightmapAccessor.SetData(MinX, MinY, MaxX, MaxY, HeightData.GetData());
-    HeightmapAccessor.Flush();
+    LandscapeEdit.SetHeightData(
+        MinX, MinY, MaxX, MaxY, HeightData.GetData(), Width,
+        true, nullptr, nullptr, nullptr,
+        false, nullptr, nullptr,
+        true, true, true);
     // Landscapeモードへ切り替えた際にEdit Layerの合成結果で元へ戻らないよう、
     // Heightmap変更をLandscape自身へEditor編集として通知します。単なるRenderState
     // 更新だけでは、Edit Layerを持つLandscapeの合成キャッシュが更新されません。
