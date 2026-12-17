@@ -511,7 +511,7 @@ void ARallyCourseActor::RestorePreviousLandscapeIfTargetChanged()
 void ARallyCourseActor::RebuildLandscapeHeightmap()
 {
 #if WITH_EDITOR
-    UE_LOG(LogTemp, Warning, TEXT("RallyCourse build marker 39088b0: RebuildLandscapeHeightmap started (official LandscapeEditDataInterface path)."));
+    UE_LOG(LogTemp, Warning, TEXT("RallyCourse build marker a9bde78: RebuildLandscapeHeightmap started (official LandscapeEditDataInterface path)."));
     RestorePreviousLandscapeIfTargetChanged();
     if (!TargetLandscape || !CourseData)
     {
