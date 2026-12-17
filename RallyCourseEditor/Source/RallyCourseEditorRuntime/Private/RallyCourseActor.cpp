@@ -833,14 +833,31 @@ void ARallyCourseActor::RebuildLandscapeHeightmap()
     const float FillBlendWidth = bEnableLandscapeFill ? FMath::Max(0.0f, LandscapeFillBlendWidth) : 0.0f;
     TArray<uint16> HeightData;
     HeightData.SetNumUninitialized(Width * Height);
-    FLandscapeEditDataInterface LandscapeEdit(LandscapeInfo, true);
-    if (bUseLandscapeEditLayer)
+    UE_LOG(LogTemp, Display, TEXT("RallyCourse: Landscape編集対象=%s (%s)、Edit Layer指定=%s、Layer名=%s"),
+        *TargetLandscape->GetName(), *TargetLandscape->GetPathName(),
+        bUseLandscapeEditLayer ? TEXT("true") : TEXT("false"), *LandscapeEditLayerName.ToString());
     {
-        ULandscapeEditLayerBase* EditLayer = TargetLandscape->GetEditLayer(LandscapeEditLayerName);
-        if (!EditLayer) return;
-        LandscapeEdit.SetEditLayer(EditLayer->GetGuid());
-    }
-    LandscapeEdit.GetHeightDataFast(MinX, MinY, MaxX, MaxY, HeightData.GetData(), Width, nullptr, nullptr);
+        // SetHeightDataの変更確定（インターフェース破棄）を、Landscapeの
+        // レイヤー合成・派生テクスチャ更新より先に完了させる。編集インターフェースを
+        // 生存させたままForceUpdateLayersContent()を呼ぶと、合成処理が古いデータを
+        // 参照し、近距離・遠距離LOD・Landscapeモード間で表示が食い違うことがある。
+        FLandscapeEditDataInterface LandscapeEdit(LandscapeInfo, true);
+        if (bUseLandscapeEditLayer)
+        {
+            ULandscapeEditLayerBase* EditLayer = TargetLandscape->GetEditLayer(LandscapeEditLayerName);
+            if (!EditLayer) return;
+            UE_LOG(LogTemp, Display, TEXT("RallyCourse: Landscape書き込みEdit Layer=%s、GUID=%s、Locked=%s、Visible=%s"),
+                *EditLayer->GetLayerName().ToString(), *EditLayer->GetGuid().ToString(),
+                EditLayer->IsLocked() ? TEXT("true") : TEXT("false"),
+                EditLayer->IsVisible() ? TEXT("true") : TEXT("false"));
+            if (EditLayer->IsLocked() || !EditLayer->IsVisible())
+            {
+                UE_LOG(LogTemp, Error, TEXT("RallyCourse: 指定Landscape Edit Layerがロック中または非表示のため、書き込みを中止しました。"));
+                return;
+            }
+            LandscapeEdit.SetEditLayer(EditLayer->GetGuid());
+        }
+        LandscapeEdit.GetHeightDataFast(MinX, MinY, MaxX, MaxY, HeightData.GetData(), Width, nullptr, nullptr);
     int32 ModifiedVertexCount = 0;
     float HighestCurrentWorldZ = -TNumericLimits<float>::Max();
     float LowestTargetWorldZ = TNumericLimits<float>::Max();
@@ -998,11 +1015,12 @@ void ARallyCourseActor::RebuildLandscapeHeightmap()
         UE_LOG(LogTemp, Warning, TEXT("RallyCourse: Landscapeの高さが1頂点も変化しませんでした。Output Logの現在地形Zと目標Z、対象Landscape、選択中のEdit Layerを確認してください。"));
         return;
     }
-    LandscapeEdit.SetHeightData(
-        MinX, MinY, MaxX, MaxY, HeightData.GetData(), Width,
-        true, nullptr, nullptr, nullptr,
-        false, nullptr, nullptr,
-        true, true, true);
+        LandscapeEdit.SetHeightData(
+            MinX, MinY, MaxX, MaxY, HeightData.GetData(), Width,
+            true, nullptr, nullptr, nullptr,
+            false, nullptr, nullptr,
+            true, true, true);
+    }
     // SetHeightDataで対象レイヤーへ書き込んだ後、Landscapeのレイヤー合成結果と
     // 各Componentの派生テクスチャを正式APIで更新します。これを行わないと、
     // 近距離だけ新しいHeightmap、遠距離LODやLandscapeモードでは古い合成結果が
