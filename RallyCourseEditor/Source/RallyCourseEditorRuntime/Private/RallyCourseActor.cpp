@@ -983,6 +983,10 @@ void ARallyCourseActor::RebuildLandscapeHeightmap()
     }
     HeightmapAccessor.SetData(MinX, MinY, MaxX, MaxY, HeightData.GetData());
     HeightmapAccessor.Flush();
+    // Landscapeモードへ切り替えた際にEdit Layerの合成結果で元へ戻らないよう、
+    // Heightmap変更をLandscape自身へEditor編集として通知します。単なるRenderState
+    // 更新だけでは、Edit Layerを持つLandscapeの合成キャッシュが更新されません。
+    TargetLandscape->PostEditChange();
     // HeightmapAccessorはデータを書き換えるだけで、Editor viewportのLandscape
     // コンポーネントが直ちに再描画されない場合があります。保存操作を待たずに
     // 掘削結果を表示するため、LandscapeのComponent登録とRenderStateを更新します。
