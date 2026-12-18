@@ -144,6 +144,9 @@ public:
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Course|OpenWorld|Landscape|Edit Layers", meta=(DisplayName="Landscape Edit Layer名", ToolTip="使用する既存Landscape Edit Layerの名前です。"))
     FName LandscapeEditLayerName = TEXT("RallyCourse");
 
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Course|OpenWorld|Landscape|Edit Layers", meta=(DisplayName="掘削後の地形編集Layer名", ToolTip="Landscape Patchで掘削した後、スカルプトやペイントを行う通常のLandscape Edit Layer名です。"))
+    FName LandscapeSculptLayerName = TEXT("RallyCourseSculpt");
+
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Course|OpenWorld|Landscape|Edit Layers", meta=(DisplayName="Landscape Patchコンポーネント", ToolTip="道路地形をLandscape Patchの編集レイヤーへ適用する内部コンポーネントです。"))
     TObjectPtr<UActorComponent> LandscapeRoadPatchComponent;
 
@@ -242,6 +245,9 @@ public:
     UFUNCTION(CallInEditor, BlueprintCallable, Category="Course|OpenWorld|Landscape", meta=(DisplayName="Landscapeを切削・盛土", ToolTip="道路と付属物の外端に合わせてLandscapeを切削または盛土します。"))
     void RebuildLandscapeHeightmap();
 
+    UFUNCTION(CallInEditor, BlueprintCallable, Category="Course|OpenWorld|Landscape", meta=(DisplayName="掘削後に地形編集を有効化", ToolTip="掘削結果を維持したまま、通常のLandscape Edit Layerを選択してスカルプト・ペイントできる状態にします。"))
+    void EnableLandscapeSculptingAfterPatch();
+
     UFUNCTION(BlueprintCallable, Category="コース|編集")
     FGuid AddNode(const FVector& WorldLocation);
 
@@ -293,6 +299,7 @@ private:
 #if WITH_EDITOR
     void RestorePreviousLandscapeIfTargetChanged();
     bool BackupLandscapeHeightmapToFile(const TArray<uint16>& HeightData, int32 MinX, int32 MinY, int32 MaxX, int32 MaxY) const;
+    bool ActivateLandscapeSculptLayerAfterPatch();
 #endif
     TArray<int32> GetOrderedSegmentIndices() const;
     bool GetSegmentFrame(const FRallyCourseSegment& Segment, float Alpha, FVector& OutLocation, FVector& OutForward, FVector& OutRight) const;

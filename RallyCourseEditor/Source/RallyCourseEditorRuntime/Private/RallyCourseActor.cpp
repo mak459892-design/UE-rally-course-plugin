@@ -512,6 +512,73 @@ void ARallyCourseActor::RestorePreviousLandscapeIfTargetChanged()
 #endif
 }
 
+bool ARallyCourseActor::ActivateLandscapeSculptLayerAfterPatch()
+{
+#if WITH_EDITOR
+    if (!TargetLandscape)
+    {
+        UE_LOG(LogTemp, Warning, TEXT("RallyCourse: 地形編集Layerを有効化できません。対象Landscapeが未設定です。"));
+        return false;
+    }
+    if (LandscapeSculptLayerName.IsNone())
+    {
+        UE_LOG(LogTemp, Warning, TEXT("RallyCourse: 掘削後の地形編集Layer名が空です。"));
+        return false;
+    }
+    if (LandscapeSculptLayerName == LandscapeEditLayerName)
+    {
+        UE_LOG(LogTemp, Error, TEXT("RallyCourse: 掘削用Patch Layerと通常の地形編集Layerに同じ名前は指定できません。Patch=%s、編集Layer=%s"),
+            *LandscapeEditLayerName.ToString(), *LandscapeSculptLayerName.ToString());
+        return false;
+    }
+    if (!bUseLandscapeEditLayer)
+    {
+        UE_LOG(LogTemp, Warning, TEXT("RallyCourse: Landscape Edit Layersが無効なため、掘削後の通常地形編集Layerを有効化できません。LandscapeでEdit Layersを有効にしてください。"));
+        return false;
+    }
+
+    ULandscapeEditLayerBase* SculptLayer = TargetLandscape->GetEditLayer(LandscapeSculptLayerName);
+    if (!SculptLayer)
+    {
+        SculptLayer = TargetLandscape->CreateEditLayer_Script(
+            LandscapeSculptLayerName, ULandscapeEditLayerBase::StaticClass());
+        if (!SculptLayer)
+        {
+            UE_LOG(LogTemp, Error, TEXT("RallyCourse: 通常のLandscape編集Layer '%s' を作成できませんでした。"), *LandscapeSculptLayerName.ToString());
+            return false;
+        }
+        UE_LOG(LogTemp, Display, TEXT("RallyCourse: 掘削後の通常Landscape編集Layer '%s' を作成しました。"), *LandscapeSculptLayerName.ToString());
+    }
+
+    TargetLandscape->Modify();
+    TargetLandscape->SetEditingLayer(SculptLayer->GetGuid());
+    TargetLandscape->MarkPackageDirty();
+
+    // Patch Edit Layer自体はLandscape Sculpt/Paintの対象にできないため、
+    // 掘削結果を保持したまま通常Layerをアクティブにする。Patchは有効なままなので、
+    // 掘削形状は残り、通常LayerへのスカルプトはPatchより上の編集結果になる。
+    if (GEditor)
+    {
+        GEditor->SelectNone(false, true, false);
+        GEditor->RedrawLevelEditingViewports();
+    }
+    UE_LOG(LogTemp, Display, TEXT("RallyCourse: 掘削後の地形編集を有効化しました。Active Edit Layer=%s、Patch=%s"),
+        *LandscapeSculptLayerName.ToString(), LandscapeRoadPatchComponent ? *LandscapeRoadPatchComponent->GetName() : TEXT("なし"));
+    return true;
+#else
+    return false;
+#endif
+}
+
+void ARallyCourseActor::EnableLandscapeSculptingAfterPatch()
+{
+#if WITH_EDITOR
+    ActivateLandscapeSculptLayerAfterPatch();
+#else
+    UE_LOG(LogTemp, Warning, TEXT("RallyCourse: Landscapeの地形編集切り替えはEditorビルドでのみ利用できます。"));
+#endif
+}
+
 void ARallyCourseActor::RebuildLandscapeHeightmap()
 {
 #if WITH_EDITOR
@@ -1086,28 +1153,16 @@ void ARallyCourseActor::RebuildLandscapeHeightmap()
     TexturePatch->SetUnscaledCoverage(FVector2D(
         static_cast<float>(Width) * GridScaleX,
         static_cast<float>(Height) * GridScaleY));
-    const bool bPatchAssigned = TexturePatch->AssignToLandscape(TargetLandscape, LandscapeEditLayerName);
-    if (!bPatchAssigned)
-    {
-        UE_LOG(LogTemp, Error, TEXT("RallyCourse: Landscape Texture PatchのLandscape割り当てに失敗しました。Landscape=%s、EditLayer=%s"),
-            *TargetLandscape->GetName(), *LandscapeEditLayerName.ToString());
-        return;
-    }
-    TexturePatch->FixBindings();
+    TexturePatch->AssignToLandscape(TargetLandscape, LandscapeEditLayerName);
     TexturePatch->SetHeightSourceMode(ELandscapeTexturePatchSourceMode::TextureAsset);
     TexturePatch->SetHeightTextureAsset(LandscapeRoadPatchTexture);
     TexturePatch->SetHeightEncodingMode(ELandscapeTextureHeightPatchEncoding::NativePackedHeight);
-    // UE5.9実機で掘削が確認できている経路。Textureは現在のLandscapeを
-    // 基準に道路・擁壁境界の切削結果を含むため、AlphaBlendで適用する。
     TexturePatch->SetBlendMode(ELandscapeTexturePatchBlendMode::AlphaBlend);
     TexturePatch->Modify();
     TexturePatch->RequestLandscapeUpdate(true);
-    UE_LOG(LogTemp, Display, TEXT("RallyCourse: Landscape Texture Patch適用要求。Patch=%s、Assigned=true、PatchLayerGUID=%s、CanAffect=%s、AffectsHeightmap=%s、通常編集Layer=%s、Texture=%dx%d、Coverage=(%.1f,%.1f)、範囲=(%d,%d)-(%d,%d)"),
-        *TexturePatch->GetName(), *TexturePatch->GetEditLayerGuid().ToString(),
-        TexturePatch->CanAffectLandscape() ? TEXT("true") : TEXT("false"),
-        TexturePatch->AffectsHeightmap() ? TEXT("true") : TEXT("false"),
-        RallyCourseEditLayer ? *RallyCourseEditLayer->GetLayerName().ToString() : TEXT("未設定"),
-        Width, Height,
+    ActivateLandscapeSculptLayerAfterPatch();
+    UE_LOG(LogTemp, Display, TEXT("RallyCourse: Landscape Texture Patch適用。Patch=%s、Layer=%s、Texture=%dx%d、Coverage=(%.1f,%.1f)、範囲=(%d,%d)-(%d,%d)"),
+        *TexturePatch->GetName(), *LandscapeEditLayerName.ToString(), Width, Height,
         static_cast<float>(Width) * GridScaleX, static_cast<float>(Height) * GridScaleY,
         MinX, MinY, MaxX, MaxY);
     if (GEditor)
